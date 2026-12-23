@@ -26,11 +26,10 @@ difference at a glance: **this is the one you put on a drive and carry.**
 
 ## Beginner instructions (that's all of them)
 
-1. Get **`KAT-TESTNET-APP-v41.zip`** — the release zip is **not attached
-   to this repo yet** (no download here until it's attached to a GitHub
-   Release). If DeWayn/RTBNXH hands you the zip directly, verify it
-   against the SHA-256 hash below before running anything. A copy whose
-   hash doesn't match is not the locked v41 — don't run it.
+1. Download **`KAT-TESTNET-APP-v41.zip`** (38.9 MB) from the
+   [v41-testnet Release](https://github.com/RTBNXH/KAT-Testnet-Portable-Drive/releases/tag/v41-testnet).
+   Verify it against the SHA-256 hash below before running anything.
+   A copy whose hash doesn't match is not the locked v41 — don't run it.
 2. **Unzip it onto your drive** — external hard drive, thumb drive, flash
    drive, USB, or your desktop. New folder on that drive.
 3. Open the folder and double-click **`KAT-APP.bat`**.
@@ -68,8 +67,9 @@ Get-FileHash .\KAT-TESTNET-APP-v41.zip -Algorithm SHA256
 - `package/` — the v41 source/scripts/docs exactly as shipped (app,
   launcher, gateway, faucet, miner source, advanced bats, configs).
   Binaries (`katd.exe`, `kat-cli.exe`, `kat-miner.exe`, `node.exe`) are
-  **not** committed here; they ship inside the v41 zip (not attached here yet), whose hash is
-  above. `package/SHA256SUMS.txt` covers the files inside the zip.
+  **not** committed here; they ship inside the v41 zip attached to the
+  [v41-testnet Release](https://github.com/RTBNXH/KAT-Testnet-Portable-Drive/releases/tag/v41-testnet),
+  whose hash is above. `package/SHA256SUMS.txt` covers the files inside the zip.
 - `LOCKED.md` — what made v41 work and must never regress (txindex
   auto-repair, testnet3 cookie probe, beginner Move-chain prompt, 5-minute
   visible node wait, plain on-screen errors, fail-closed unplugged drive).
