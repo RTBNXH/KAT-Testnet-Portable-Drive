@@ -1,0 +1,21 @@
+{
+  "addressPrefix": "tkat",
+  "addressPrefixes": ["tkat"],
+  "nodeAddressPrefix": "tkat",
+  "claimLog": "claims-testnet.jsonl",
+  "cooldownHours": 24,
+  "dailyPoolCapKat": 500,
+  "dripAmountKat": 10,
+  "maxClaimsPerIpPerDay": 5,
+  "minFaucetBalanceKat": 10,
+  "network": "testnet",
+  "autoConfirmRegtest": false,
+  "node": {
+    "datadir": "%USERPROFILE%\\.kat-testnet",
+    "host": "127.0.0.1",
+    "rpcPort": 19332,
+    "walletName": "faucet",
+    "sinkWallet": "genesis-sink"
+  },
+  "service": { "host": "127.0.0.1", "port": 18781 }
+}

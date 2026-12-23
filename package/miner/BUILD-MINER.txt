@@ -1,0 +1,28 @@
+kat-miner build (transparency - source in src\kat-miner.cpp)
+=============================================================
+Cross-compiled static Windows x86-64 exe; only system DLLs
+(KERNEL32, ADVAPI32, msvcrt, WS2_32). No installer, no extra
+DLLs to ship beside it.
+
+Toolchain: x86_64-w64-mingw32-g++ + depends-vendored RandomX
+static library (same RandomX the node links).
+
+Command (from package root, DEP = depends x86_64-w64-mingw32):
+  x86_64-w64-mingw32-g++ -O2 -std=c++17 -static -I$DEP/include ^
+    miner/src/kat-miner.cpp -o miner/kat-miner.exe ^
+    $DEP/lib/librandomx.a -lws2_32 -lpthread
+
+Linux proof build (same source, used for the local test):
+  g++ -O2 -std=c++17 -I$DEP_LINUX/include miner/src/kat-miner.cpp \
+    -o kat-miner $DEP_LINUX/lib/librandomx.a -lpthread
+
+Local proof 2026-12-16 (A.I.M. VM, node from this codebase):
+- Regtest: 5 blocks found + ACCEPTED, immature 61.875 KAT
+  (5 x 12.375) in the mining wallet.
+- Testnet params (chain=test, tkat1 address): blocks at
+  height 1-2 found + ACCEPTED at the 1f0fffff difficulty
+  floor, LIGHT mode, 3 threads, about 41 H/s total on the
+  slow shared VM (about 14 H/s/thread).
+- Windows exe itself not run here (no Windows/Wine on the VM);
+  DeWayn's desktop run is the Windows proof. Same source,
+  static binary, imports checked.
