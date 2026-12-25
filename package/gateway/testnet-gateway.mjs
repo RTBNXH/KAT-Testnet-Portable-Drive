@@ -1,10 +1,5 @@
 #!/usr/bin/env node
-/* KAT testnet gateway / indexer — desktop v35 sync of the live
- * gateway (kat-five-guardians/tools/testnet-gateway.mjs, 2026-12-22)
- * with imports flattened to ./ beside this file. Behaviour is the
- * live gateway's; do not hand-fork — re-sync instead.
- *
- * LOCAL PROOF ONLY label below is the live file's own wording.
+/* KAT read-only testnet gateway / indexer — LOCAL PROOF ONLY.
  *
  * Honest label: this serves whatever chain the local katd reports
  * (regtest in the proof run). It is NOT a public testnet gateway:
@@ -25,7 +20,8 @@
  *    refused (403) and never receives CORS headers. No Origin
  *    (curl / health checks) is allowed because loopback bind is
  *    the boundary — Origin is a browser gate, not authentication;
- *  - per-IP fixed-window rate limit (429);
+ *  - per-IP token-bucket rate limit (429 + Retry-After +
+ *    retryAfterMs; edge throttle, never a node rejection);
  *  - RPC target must be loopback http; RPC method allowlist is
  *    read-only; cookie/env credentials are used for the RPC call
  *    only, never returned, never logged;
@@ -87,7 +83,11 @@
  *                     address+value, fee, fee rate, size/vsize)
  *                     or mempool (RPC + getmempoolentry fee,
  *                     confirmations 0) — confirmation polling
- *  /address/<address> balance (sat + KAT), UTXOs, inscriptions,
+ *  /address/<address> balance (sat + KAT), UTXOs (keyset
+ *                     pagination: ?utxo_limit=1..500&
+ *                     utxo_cursor=<utxosNextCursor>; default
+ *                     first 100, utxosTruncated=more remain),
+ *                     inscriptions,
  *                     runeBalances, etchedRunes (runes etched by
  *                     this address, incl. premine-0), activity[]
  *                     typed coinbase|etch|mint|inscribe|transfer|
@@ -212,6 +212,106 @@ const RPC_READ_METHODS = new Set([
 const RPC_WRITE_METHODS = new Set(['sendrawtransaction']);
 const COINBASE_MATURITY = 100;
 const UTXO_LIST_CAP = 100;
+const UTXO_PAGE_MAX = 500;
+
+// Keyset cursor over the deterministic UTXO order
+// (height, txid, vout). Opaque to clients: base64url of
+// "height:txid:vout". Strictly validated; anything else is a
+// 400, never a silent restart from page 1 (fail-closed: a
+// wallet sweeping on a truncated/garbled page could miss or
+// double-count UTXOs).
+export function encodeUtxoCursor(u) {
+  return Buffer.from(u.height + ':' + u.txid + ':' + u.vout, 'utf8')
+    .toString('base64url');
+}
+export function decodeUtxoCursor(raw) {
+  if (typeof raw !== 'string' || raw.length < 8 || raw.length > 160
+      || !/^[A-Za-z0-9_-]+$/.test(raw)) return null;
+  let text;
+  try { text = Buffer.from(raw, 'base64url').toString('utf8'); }
+  catch { return null; }
+  const m = /^(\d{1,10}):([0-9a-f]{64}):(\d{1,7})$/.exec(text);
+  if (!m) return null;
+  return { height: Number(m[1]), txid: m[2], vout: Number(m[3]) };
+}
+const utxoKeyCmp = (a, b) => a.height - b.height
+  || (a.txid < b.txid ? -1 : a.txid > b.txid ? 1 : 0)
+  || a.vout - b.vout;
+
+// Token-bucket rate limiter (replaces fixed windows 2026-12-23):
+// sustained rate = limitPerMin, burst = full bucket, smooth
+// refill so one client cannot double-burst across a window
+// boundary and starve others sharing the gateway. check()
+// returns exact retryAfterMs so 429s can carry Retry-After and
+// clients back off instead of hammering. Per-key (per-IP)
+// buckets: fairness is per client, limits unchanged.
+export function createRateLimiter(limitPerMin, nowFn = Date.now) {
+  const limit = Math.max(1, Number(limitPerMin) || 1);
+  const refillPerMs = limit / 60000;
+  const buckets = new Map();
+  return {
+    limit,
+    check(key) {
+      const now = nowFn();
+      if (buckets.size > 10000) {
+        for (const [k, b] of buckets) {
+          if (now - b.last >= 60000) buckets.delete(k);
+        }
+      }
+      let b = buckets.get(key);
+      if (!b) { b = { tokens: limit, last: now }; buckets.set(key, b); }
+      b.tokens = Math.min(limit, b.tokens + (now - b.last) * refillPerMs);
+      b.last = now;
+      if (b.tokens >= 1) {
+        b.tokens -= 1;
+        return { ok: true, limit, remaining: Math.floor(b.tokens),
+          retryAfterMs: 0 };
+      }
+      return { ok: false, limit, remaining: 0,
+        retryAfterMs: Math.max(1,
+          Math.ceil((1 - b.tokens) / refillPerMs)) };
+    },
+  };
+}
+
+// Plain-language node rejection reasons. The node's raw RPC
+// message is never relayed; known substrings map to a stable
+// reason code + sentence a beginner can act on. Unknown stays
+// honest UNKNOWN. This is a NODE rejection (consensus/mempool
+// policy, rpcCode -26 etc.) — distinct from a 429 edge
+// throttle, which never reaches the node.
+const NODE_REJECT_REASONS = [
+  [/txn-mempool-conflict|txn-already-in-mempool|already have transaction/,
+    'CONFLICT', 'This spends a coin that is already being spent by another pending transaction. Wait for that one to confirm, then try again.'],
+  [/inputs-missingorspent|missingorspent|bad-txns-inputs/,
+    'INPUT_SPENT_OR_UNKNOWN', 'One of the coins this transaction spends is already spent or does not exist. Refresh your balance and rebuild the transaction.'],
+  [/too-long-mempool-chain|too many.*descendant|descendant/,
+    'TOO_MANY_UNCONFIRMED', 'Too many unconfirmed transactions are chained together (node limit 25). Wait for the next block to confirm some, then continue.'],
+  [/min relay fee not met|insufficient fee|fee.*too low|mempool min fee/,
+    'FEE_TOO_LOW', 'The fee is below what the network accepts right now. Raise the fee rate and try again.'],
+  [/dust/,
+    'DUST_OUTPUT', 'An output is too small (dust) for the node to relay. Send a larger amount or merge small coins first.'],
+  [/non-final|locktime|non-BIP68-final/,
+    'NOT_FINAL_YET', 'This transaction is timelocked and cannot be mined yet. Wait until its locktime passes.'],
+  [/script|witness|signature|sigops|non-mandatory/,
+    'BAD_SIGNATURE_OR_SCRIPT', 'The signature or script did not verify. Re-sign the transaction in your wallet and try again.'],
+  [/bad-txns|tx-size|oversize|too large|vout-empty|vin-empty|duplicate/,
+    'MALFORMED_TX', 'The transaction itself is malformed (empty, duplicate, or oversized parts). Rebuild it in your wallet.'],
+  [/mempool full|mempool.*full/,
+    'MEMPOOL_FULL', 'The mempool is full right now. Wait for blocks to clear space, then retry.'],
+];
+export function plainNodeReject(rpcCode, rpcMessage) {
+  const msg = typeof rpcMessage === 'string'
+    ? rpcMessage.toLowerCase() : '';
+  for (const [re, reason, detail] of NODE_REJECT_REASONS) {
+    if (re.test(msg)) return { reason, detail };
+  }
+  return { reason: 'NODE_REJECTED_UNKNOWN',
+    detail: 'The node rejected this transaction'
+      + (Number.isInteger(rpcCode) ? ' (code ' + rpcCode + ')' : '')
+      + '. Nothing was broadcast; your coins did not move. '
+      + 'Refresh your balance and try again.' };
+}
 
 export function parseOrigins(raw, allowLocal) {
   const list = raw
@@ -431,6 +531,11 @@ export function createRpcClient(cfg, fetchImpl = fetch) {
     if (!res.ok || !body || body.error) {
       const e = new Error('RPC_FAILED');
       e.rpcCode = body && body.error ? body.error.code : res.status;
+      // Internal only: mapped to a plain reason by
+      // plainNodeReject(); the raw node message is never relayed.
+      e.rpcMessage = body && body.error
+        && typeof body.error.message === 'string'
+        ? body.error.message.slice(0, 256) : null;
       throw e;
     }
     return body.result;
@@ -1226,8 +1331,10 @@ export class BlockIndexer {
     this.lastError = 'REORG_DURING_SCAN';
     return this.state;
   }
-  addressView(address) {
-    const mine = [...this.utxos.values()].filter((u) => u.address === address);
+  addressView(address, page = {}) {
+    const mine = [...this.utxos.values()]
+      .filter((u) => u.address === address)
+      .sort(utxoKeyCmp);
     const balanceSat = mine.reduce((s, u) => s + u.valueSat, 0);
     const insc = this.addressInscriptions(address);
     const runes = this.addressRunes(address);
@@ -1273,14 +1380,35 @@ export class BlockIndexer {
       balanceSat, balanceKat: balanceSat / 1e8,
       spendableSat, utxoCount: mine.length,
       protectedUtxoCount: mine.filter(isProtected).length,
-      utxos: mine.slice(0, UTXO_LIST_CAP).map((u) => ({
-        txid: u.txid, vout: u.vout, valueSat: u.valueSat,
-        height: u.height, coinbase: u.coinbase,
-        confirmations: this.height - u.height + 1,
-        protected: isProtected(u),
-        spendable: isSpendable(u),
-      })),
-      utxosTruncated: mine.length > UTXO_LIST_CAP,
+      // Keyset pagination (2026-12-23): default page = first
+      // 100 exactly as before (backward compatible); pass
+      // ?utxo_cursor=<utxosNextCursor>&utxo_limit=<1..500> to
+      // drain the full set. utxosTruncated keeps its old meaning
+      // (more remain after this page) so existing wallets that
+      // fail closed on truncation keep working.
+      ...(() => {
+        const limit = Math.min(UTXO_PAGE_MAX, Math.max(1,
+          Number.isInteger(page.limit) ? page.limit : UTXO_LIST_CAP));
+        const after = page.cursor
+          ? mine.filter((u) => utxoKeyCmp(u, page.cursor) > 0)
+          : mine;
+        const slice = after.slice(0, limit);
+        const hasMore = after.length > slice.length;
+        return {
+          utxos: slice.map((u) => ({
+            txid: u.txid, vout: u.vout, valueSat: u.valueSat,
+            height: u.height, coinbase: u.coinbase,
+            confirmations: this.height - u.height + 1,
+            protected: isProtected(u),
+            spendable: isSpendable(u),
+          })),
+          utxosReturned: slice.length,
+          utxosHasMore: hasMore,
+          utxosNextCursor: hasMore && slice.length
+            ? encodeUtxoCursor(slice[slice.length - 1]) : null,
+          utxosTruncated: hasMore,
+        };
+      })(),
       activity: this.addressActivity(address),
     };
   }
@@ -1616,7 +1744,8 @@ export class BlockIndexer {
   }
   resolveKatDomain(name) {
     return resolveKatDomainView(this.katDomainRegistry(), name,
-      { indexerHeight: this.height, withDuplicates: true });
+      { indexerHeight: this.height, withDuplicates: true,
+        withSiteData: true });
   }
   addressKatDomains(address) {
     return addressKatDomainViews(this.katDomainRegistry(), address,
@@ -1760,7 +1889,12 @@ export class BlockIndexer {
 
 /* ---------------- HTTP gateway ---------------- */
 const HEX64 = /^[0-9a-f]{64}$/;
-const ADDRESS_RE = /^[a-zA-Z0-9]{8,90}$/;
+// Shape gate: bech32/bech32m testnet (tkat1) or regtest-proof
+// (bcrt1) only, bech32 charset (no 1/b/i/o in data part).
+// A garbage address is a plain 400, never a 200 empty view
+// (watchdog finding 2026-12-23). Checksum validity is the
+// wallet/faucet's job; unknown-but-wellformed = found:false.
+const ADDRESS_RE = /^(?:tkat1|bcrt1)[ac-hj-np-z02-9]{8,84}$/;
 
 export function configFromEnv(env = process.env) {
   return {
@@ -1822,7 +1956,6 @@ export function configFromEnv(env = process.env) {
 export function createGateway(cfg, deps = {}) {
   const rpc = deps.rpc || createRpcClient(cfg);
   const indexer = deps.indexer || new BlockIndexer(rpc, { maxBlocks: cfg.maxBlocks, runeIndexPath: cfg.runeIndexPath, faucetAddress: cfg.faucetAddress || null });
-  const buckets = new Map(); // ip -> {windowStart, count}
   let timer = null;
   const markets = deps.markets || createMarkets({
     indexer,
@@ -1859,23 +1992,11 @@ export function createGateway(cfg, deps = {}) {
       + 'whatever the local node reports (regtest in proof runs).',
   });
 
-  function rateOk(ip) {
-    const now = Date.now();
-    if (buckets.size > 10000) {
-      for (const [k, b] of buckets) {
-        if (now - b.windowStart >= 60000) buckets.delete(k);
-      }
-    }
-    const b = buckets.get(ip);
-    if (!b || now - b.windowStart >= 60000) {
-      buckets.set(ip, { windowStart: now, count: 1 });
-      return true;
-    }
-    b.count++;
-    return b.count <= cfg.rateLimit;
-  }
+  const readLimiter = createRateLimiter(cfg.rateLimit || 120);
+  const rateCheck = (ip) => readLimiter.check(ip);
+  const rateOk = (ip) => rateCheck(ip).ok;
 
-  function send(req, res, status, obj) {
+  function send(req, res, status, obj, extraHeaders) {
     const body = JSON.stringify(obj);
     const headers = {
       'content-type': 'application/json',
@@ -1890,21 +2011,36 @@ export function createGateway(cfg, deps = {}) {
       headers['access-control-allow-methods'] = 'GET, POST, OPTIONS';
       headers['access-control-allow-headers'] = 'Content-Type';
     }
+    if (extraHeaders) Object.assign(headers, extraHeaders);
     res.writeHead(status, headers);
     res.end(body);
   }
-  const fail = (req, res, status, code) =>
-    send(req, res, status, { ok: false, error: code, ...label() });
+  const fail = (req, res, status, code, extra, headers) =>
+    send(req, res, status,
+      { ok: false, error: code, ...label(), ...(extra || {}) }, headers);
+  // 429 = EDGE throttle: the request never reached the node, the
+  // tx was not judged invalid. Say so plainly, with exact
+  // Retry-After (seconds, ceil) + retryAfterMs for backoff UX.
+  const rateLimited = (req, res, check) => {
+    const retryAfterMs = check && check.retryAfterMs
+      ? check.retryAfterMs : 1000;
+    return fail(req, res, 429, 'RATE_LIMITED', {
+      errorClass: 'edge-throttle',
+      retryAfterMs,
+      detail: 'Too many requests from your connection right now '
+        + '— this is the gateway pacing traffic, not the chain '
+        + 'rejecting anything. Nothing was broadcast. Wait '
+        + Math.ceil(retryAfterMs / 1000) + 's and retry; '
+        + 'back off a little more each time if it repeats.',
+    }, {
+      'retry-after': String(Math.max(1, Math.ceil(retryAfterMs / 1000))),
+      'x-ratelimit-limit': String(check ? check.limit : ''),
+      'x-ratelimit-remaining': '0',
+    });
+  };
 
-  const claimBuckets = new Map();
-  function claimRateOk(ip) {
-    const now = Date.now();
-    const b = claimBuckets.get(ip);
-    if (!b || now - b.windowStart >= 60000) {
-      claimBuckets.set(ip, { windowStart: now, count: 1 }); return true;
-    }
-    b.count++; return b.count <= (cfg.faucetClaimRate || 5);
-  }
+  const claimLimiter = createRateLimiter(cfg.faucetClaimRate || 5);
+  const claimRateCheck = (ip) => claimLimiter.check(ip);
   function faucetBase() {
     const u = new URL(cfg.faucetUrl || 'http://127.0.0.1:18781');
     if (u.protocol !== 'http:' || !LOOPBACK_HOSTS.has(u.hostname)
@@ -1929,24 +2065,10 @@ export function createGateway(cfg, deps = {}) {
     } catch { return fail(req, res, 502, 'FAUCET_UNAVAILABLE'); }
   }
 
-  const broadcastBuckets = new Map();
-  function broadcastRateOk(ip) {
-    const now = Date.now();
-    const b = broadcastBuckets.get(ip);
-    if (!b || now - b.windowStart >= 60000) {
-      broadcastBuckets.set(ip, { windowStart: now, count: 1 }); return true;
-    }
-    b.count++; return b.count <= (cfg.broadcastRate || 5);
-  }
-  const marketsWriteBuckets = new Map();
-  function marketsWriteRateOk(ip) {
-    const now = Date.now();
-    const b = marketsWriteBuckets.get(ip);
-    if (!b || now - b.windowStart >= 60000) {
-      marketsWriteBuckets.set(ip, { windowStart: now, count: 1 }); return true;
-    }
-    b.count++; return b.count <= (cfg.marketsWriteRate || 10);
-  }
+  const broadcastLimiter = createRateLimiter(cfg.broadcastRate || 5);
+  const broadcastRateCheck = (ip) => broadcastLimiter.check(ip);
+  const marketsWriteLimiter = createRateLimiter(cfg.marketsWriteRate || 10);
+  const marketsWriteRateCheck = (ip) => marketsWriteLimiter.check(ip);
   // Broadcast is state-changing: stricter than reads. Exact https
   // portal origins from the allowlist only (the interim http portal
   // entries never qualify); local dev origin only when opted in.
@@ -1966,9 +2088,10 @@ export function createGateway(cfg, deps = {}) {
     if (!broadcastOriginAllowed(req.headers.origin)) {
       return fail(req, res, 403, 'ORIGIN_NOT_ALLOWED');
     }
-    if (!rateOk(clientIp) || !broadcastRateOk(clientIp)) {
-      return fail(req, res, 429, 'RATE_LIMITED');
-    }
+    const readGate = rateCheck(clientIp);
+    if (!readGate.ok) return rateLimited(req, res, readGate);
+    const bcGate = broadcastRateCheck(clientIp);
+    if (!bcGate.ok) return rateLimited(req, res, bcGate);
     if (!/^application\/json\b/.test(req.headers['content-type'] || '')) {
       return fail(req, res, 415, 'JSON_ONLY');
     }
@@ -1980,14 +2103,20 @@ export function createGateway(cfg, deps = {}) {
       if (raw.length > 270000) return fail(req, res, 413, 'BODY_TOO_LARGE');
     }
     let body; try { body = JSON.parse(raw); } catch { body = null; }
+    const badHex = () => fail(req, res, 400, 'BAD_TX_HEX', {
+      errorClass: 'client-format',
+      detail: 'That is not a complete signed transaction in hex '
+        + 'form, so nothing was sent to the node. Rebuild/sign '
+        + 'it in your wallet and try again.',
+    });
     if (!body || typeof body !== 'object' || Array.isArray(body)
         || Object.keys(body).length !== 1 || typeof body.txHex !== 'string') {
-      return fail(req, res, 400, 'BAD_TX_HEX');
+      return badHex();
     }
     const txHex = body.txHex.trim().toLowerCase();
     if (txHex.length < 120 || txHex.length > 262144
         || txHex.length % 2 !== 0 || !/^[0-9a-f]+$/.test(txHex)) {
-      return fail(req, res, 400, 'BAD_TX_HEX');
+      return badHex();
     }
     // TESTNET ONLY, verified against the node itself on every call:
     // a mainnet/regtest node behind this gateway refuses outright.
@@ -2009,12 +2138,16 @@ export function createGateway(cfg, deps = {}) {
       return send(req, res, 200, { ok: true, ...label(), txid,
         network: 'testnet', chain: 'test' });
     } catch (e) {
-      // Node rejected the tx (bad signature, fee, dust, ...). Relay
-      // only the RPC code — never upstream message detail.
+      // Node rejected the tx (bad signature, fee, dust, ...).
+      // Relay the RPC code + a plain-language mapped reason —
+      // never the raw upstream message. errorClass separates
+      // this node rejection (-26 etc.) from a 429 edge throttle.
+      const rpcCode = e && Number.isInteger(e.rpcCode) ? e.rpcCode : null;
+      const plain = plainNodeReject(rpcCode, e && e.rpcMessage);
       return send(req, res, 400, { ok: false,
         error: 'BROADCAST_REJECTED', ...label(),
-        rpcCode: e && Number.isInteger(e.rpcCode) ? e.rpcCode : null,
-        detail: 'node rejected the signed tx — nothing broadcast' });
+        errorClass: 'node-rejection',
+        rpcCode, reason: plain.reason, detail: plain.detail });
     }
   }
 
@@ -2037,7 +2170,9 @@ export function createGateway(cfg, deps = {}) {
       catch { query = new URLSearchParams(); }
       return markets.handle(req, res, path, {
         send, fail, label, clientIp, query, rateOk,
-        writeRateOk: marketsWriteRateOk,
+        rateCheck, writeRateCheck: marketsWriteRateCheck,
+        rateLimited,
+        writeRateOk: (ip) => marketsWriteRateCheck(ip).ok,
         readOriginOk: (o) => originAllowed(o, cfg.origins),
         // State-changing: same exact-Origin gate as broadcast
         // (https portal + wallet shells; never missing/local
@@ -2067,13 +2202,15 @@ export function createGateway(cfg, deps = {}) {
       if (!req.headers.origin || !originAllowed(req.headers.origin, cfg.origins)) {
         return fail(req, res, 403, 'ORIGIN_NOT_ALLOWED');
       }
-      if (!rateOk(clientIp)) return fail(req, res, 429, 'RATE_LIMITED');
+      const faucetGate = rateCheck(clientIp);
+      if (!faucetGate.ok) return rateLimited(req, res, faucetGate);
       if (path === '/api/faucet/claim') {
         if (!claimOriginAllowed(req.headers.origin, cfg.origins)) {
           return fail(req, res, 403, 'ORIGIN_NOT_ALLOWED');
         }
         if (req.method !== 'POST') return fail(req, res, 405, 'METHOD_NOT_ALLOWED');
-        if (!claimRateOk(clientIp)) return fail(req, res, 429, 'RATE_LIMITED');
+        const claimGate = claimRateCheck(clientIp);
+        if (!claimGate.ok) return rateLimited(req, res, claimGate);
         if (!/^application\/json\b/.test(req.headers['content-type'] || '')) {
           return fail(req, res, 415, 'JSON_ONLY');
         }
@@ -2101,9 +2238,8 @@ export function createGateway(cfg, deps = {}) {
     if (!originAllowed(req.headers.origin, cfg.origins)) {
       return fail(req, res, 403, 'ORIGIN_NOT_ALLOWED');
     }
-    if (!rateOk(clientIp)) {
-      return fail(req, res, 429, 'RATE_LIMITED');
-    }
+    const readGate2 = rateCheck(clientIp);
+    if (!readGate2.ok) return rateLimited(req, res, readGate2);
     const parts = path.split('/').filter(Boolean).map(decodeURIComponent);
 
     try {
@@ -2325,10 +2461,38 @@ export function createGateway(cfg, deps = {}) {
       }
       if (parts[0] === 'address' && parts.length === 2) {
         const address = parts[1];
-        if (!ADDRESS_RE.test(address)) return fail(req, res, 400, 'BAD_ADDRESS');
+        if (!ADDRESS_RE.test(address)) return fail(req, res, 400, 'BAD_ADDRESS', {
+          errorClass: 'client-format',
+          detail: 'That is not a valid KAT testnet address '
+            + '(tkat1...). Check for typos and try again.',
+        });
+        const q = new URL(req.url, 'http://127.0.0.1').searchParams;
+        let page = {};
+        const rawLimit = q.get('utxo_limit');
+        if (rawLimit !== null) {
+          if (!/^\d{1,4}$/.test(rawLimit) || Number(rawLimit) < 1) {
+            return fail(req, res, 400, 'BAD_UTXO_LIMIT', {
+              errorClass: 'client-format',
+              detail: 'utxo_limit must be a whole number 1-500.',
+            });
+          }
+          page.limit = Math.min(UTXO_PAGE_MAX, Number(rawLimit));
+        }
+        const rawCursor = q.get('utxo_cursor');
+        if (rawCursor !== null) {
+          const cursor = decodeUtxoCursor(rawCursor);
+          if (!cursor) return fail(req, res, 400, 'BAD_UTXO_CURSOR', {
+            errorClass: 'client-format',
+            detail: 'That pagination cursor is not valid. Start '
+              + 'again without utxo_cursor, then follow '
+              + 'utxosNextCursor page by page — do not sweep from '
+              + 'a partial UTXO list.',
+          });
+          page.cursor = cursor;
+        }
         return send(req, res, 200, {
           ok: true, ...label(), indexerHeight: indexer.height,
-          ...indexer.addressView(address),
+          ...indexer.addressView(address, page),
         });
       }
       const inscRoute = (parts[0] === 'inscription'
@@ -2382,31 +2546,48 @@ export function createGateway(cfg, deps = {}) {
             });
             return res.end(insc.content);
           }
+          // Full-viewport render + real Preview/Content links on
+          // the page itself (2026-12-24, matches reveal service).
+          const bar = '<div style="display:flex;gap:14px;align-items:center;'
+            + 'padding:10px 14px;background:#0b0b0b;'
+            + 'border-bottom:1px solid #222;font:700 14px system-ui">'
+            + `<a href="/preview/${id}" aria-current="page" style="color:#fff;background:#e10618;padding:7px 16px;border-radius:8px;text-decoration:none">Preview</a>`
+            + `<a href="${src}" style="color:#fff;border:2px solid #e10618;padding:5px 14px;border-radius:8px;text-decoration:none">Content / Raw</a>`
+            + '<span style="color:#888;font-weight:400;overflow:hidden;'
+            + `text-overflow:ellipsis;white-space:nowrap">${id}</span></div>`;
+          const fill = 'width:100%;height:calc(100vh - 45px);border:0;'
+            + 'display:block;background:#000';
           const body = pct === 'image/svg+xml'
-            ? `<iframe sandbox="allow-scripts" src="${src}" style="width:100%;height:80vh;border:0;background:#000"></iframe>`
+            ? `<iframe sandbox="allow-scripts" src="${src}" style="${fill}"></iframe>`
             : /^image\//.test(pct)
-            ? `<img src="${src}" alt="inscription" style="max-width:100%">`
+            ? '<div style="display:grid;place-items:center;'
+              + 'height:calc(100vh - 45px);background:#000">'
+              + `<img src="${src}" alt="inscription content" `
+              + 'style="max-width:100%;max-height:100%;object-fit:contain"></div>'
             : /^audio\//.test(pct)
-              ? `<audio controls src="${src}"></audio>`
+              ? '<div style="display:grid;place-items:center;'
+                + `height:calc(100vh - 45px)"><audio controls src="${src}"></audio></div>`
               : /^video\//.test(pct)
-                ? `<video controls src="${src}" style="max-width:100%"></video>`
+                ? `<video controls playsinline src="${src}" style="${fill};object-fit:contain"></video>`
                 : /^(text\/|application\/(json|javascript))/.test(pct)
-                  ? `<pre>${insc.content.toString('utf8')
+                  ? '<pre style="white-space:pre-wrap;word-break:break-word;'
+                    + 'margin:0;padding:18px;font:14px/1.65 ui-monospace,monospace">'
+                    + `${insc.content.toString('utf8')
                       .replace(/&/g, '&amp;').replace(/</g, '&lt;')
                       .slice(0, 65536)}</pre>`
                   : `<p>Content type ${pct.replace(/[<>&"]/g, '') || 'UNKNOWN'}`
-                    + ` \u2014 <a href="${src}">open raw content</a></p>`;
+                    + ` \u2014 <a href="${src}">Content / Raw</a></p>`;
           const page = '<!doctype html><meta charset="utf-8">'
             + '<meta name="viewport" content="width=device-width,initial-scale=1">'
-            + `<title>Inscription ${id}</title>`
-            + '<body style="background:#000;color:#cffafe;font-family:system-ui">'
-            + body + '</body>';
+            + `<title>Preview ${id}</title>`
+            + '<body style="margin:0;background:#000;color:#cffafe;font-family:system-ui">'
+            + bar + body + '</body>';
           const pHeaders = {
             'content-type': 'text/html;charset=utf-8',
             'content-length': Buffer.byteLength(page),
             'x-content-type-options': 'nosniff',
             'cache-control': 'no-store',
-            'content-security-policy': "sandbox; default-src 'none'; "
+            'content-security-policy': "sandbox allow-scripts; default-src 'none'; "
               + "img-src 'self' data:; media-src 'self'; "
               + "frame-src 'self'; style-src 'unsafe-inline'",
             vary: 'Origin', 'x-kat-inscription-id': id,

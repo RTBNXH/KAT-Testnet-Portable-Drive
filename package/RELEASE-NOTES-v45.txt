@@ -1,0 +1,33 @@
+KAT TESTNET APP v45 (2026-12-25) - domain site parser gateway sync
+
+WHAT CHANGED
+- Bundled gateway re-synced from kat-five-guardians source
+  (tools/testnet-gateway.mjs + src/kat-domains.js + src/markets.js,
+  imports flattened to gateway/ beside each other as before).
+- .kat domain SITE parser now in the local gateway: domain views
+  carry siteHistory, owner-authorized single-file websites
+  (<=65,000 bytes, creator must equal canonical owner), latest
+  version + full history, resolve serves full site data.
+  v41/v44 bundled gateway had the old parser (no siteHistory), so
+  a desktop/portable gateway could not see domain websites.
+- Also picked up since the Dec 22 gateway sync: UTXO keyset
+  pagination, token-bucket rate limit (429 + Retry-After).
+- Version strings v45 (window title, pkgVersion, README, launcher).
+
+UNCHANGED FROM v44
+- Node/seed Connect Seed Now verdict, fork check, seed retry,
+  Import Bootstrap, miner last/low, wallets/chain in datadir.
+- Locked v41 package untouched.
+
+PARITY TEST (build machine, not a Windows proof)
+- Bundled gateway/kat-domains.js fixture: killah.kat claim +
+  owner site v1 + non-owner site v99 -> siteHistory has only the
+  owner version, latest site data served; killahaudio.kat
+  available with siteHistory []. PASS.
+- Source tests/kat-domains.mjs PASS. node --check all gateway JS.
+
+INSTALL
+1. Unzip v45 new folder same drive, KAT-APP.bat, START.
+2. Chain/wallets stay in existing datadir; nothing re-downloaded
+   if already synced. Miner still last/low.
+Testnet only, coins NO value, mainnet untouched.

@@ -1,4 +1,4 @@
-# KAT TESTNET — Portable Drive Edition (v41, LOCKED)
+# KAT TESTNET — Portable Drive Edition (v45 current; v41 LOCKED reference)
 
 **Run your own KAT testnet full node from an external hard drive, thumb drive,
 flash drive, or USB drive.** It also works straight from a regular desktop —
@@ -21,15 +21,21 @@ Next Hustle since 1997.
 | Existing chain on C: | Stays on C: | First START asks one plain question: **“Move chain to this drive (recommended)”** — copies it over with progress + verification, old folder kept untouched as backup |
 | Fresh install | Chain in user profile | No prompt — chain is created beside the app on that drive automatically |
 
-Same locked v41 engine either way. This repo exists so people can see the
+Same engine either way (v45 current; v41 is the locked working reference). This repo exists so people can see the
 difference at a glance: **this is the one you put on a drive and carry.**
 
 ## Beginner instructions (that's all of them)
 
-1. Download **`KAT-TESTNET-APP-v41.zip`** (38.9 MB) from the
+1. Download the app zip and verify its SHA-256 below before running
+   anything. **v45** (`KAT-TESTNET-APP-v45.zip`, 40,842,386 bytes,
+   SHA-256 `a33a1ba18e1b872c0a4186d657845c12fccbcba9f7d4e0c85c9f7ee5e52f62e7`)
+   is the current build — domain-site parser gateway sync (`siteHistory`,
+   .kat websites visible in the local gateway; v41/v44 local gateway could
+   not see them), Connect Seed Now, Import Bootstrap. Its Release asset
+   upload is pending; until it is attached, the downloadable Release here
+   is the locked **v41** zip from the
    [v41-testnet Release](https://github.com/RTBNXH/KAT-Testnet-Portable-Drive/releases/tag/v41-testnet).
-   Verify it against the SHA-256 hash below before running anything.
-   A copy whose hash doesn't match is not the locked v41 — don't run it.
+   A copy whose hash doesn't match is not the build named — don't run it.
 2. **Unzip it onto your drive** — external hard drive, thumb drive, flash
    drive, USB, or your desktop. New folder on that drive.
 3. Open the folder and double-click **`KAT-APP.bat`**.
@@ -64,17 +70,18 @@ Get-FileHash .\KAT-TESTNET-APP-v41.zip -Algorithm SHA256
 
 ## What's in this repo
 
-- `package/` — the v41 source/scripts/docs exactly as shipped (app,
+- `package/` — the v45 source/scripts/docs exactly as shipped in the v45 zip (app,
   launcher, gateway, faucet, miner source, advanced bats, configs).
   Binaries (`katd.exe`, `kat-cli.exe`, `kat-miner.exe`, `node.exe`) are
-  **not** committed here; they ship inside the v41 zip attached to the
+  **not** committed here; they ship inside the zip (v41 attached to the
   [v41-testnet Release](https://github.com/RTBNXH/KAT-Testnet-Portable-Drive/releases/tag/v41-testnet),
-  whose hash is above. `package/SHA256SUMS.txt` covers the files inside the zip.
+  whose hash is above; v45 zip hash above, asset upload pending). `package/SHA256SUMS.txt` covers the files inside the v45 zip (49/49 verified 2026-12-25, incl. `gateway/kat-domains.js` sha256 `d752f0bf…615f`).
 - `LOCKED.md` — what made v41 work and must never regress (txindex
   auto-repair, testnet3 cookie probe, beginner Move-chain prompt, 5-minute
   visible node wait, plain on-screen errors, fail-closed unplugged drive).
 - `SHA256.txt` — the locked zip hash.
 - `docs/KAT-TESTNET-APP-v41-REPORT.md` — the v41 build/audit report.
+- `docs/RELEASE-NOTES-v45.txt` / `docs/RELEASE-NOTES-v44.txt` — what changed since v41.
 
 ## Safety notes
 

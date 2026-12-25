@@ -1,7 +1,48 @@
-KAT TESTNET APP v41 PORTABLE - ONE CLICK - INSTALL + FIRST RUN
+KAT TESTNET APP v45 PORTABLE - ONE CLICK - INSTALL + FIRST RUN
 ======================================================
 FOR A NEW PERSON (friend/family): 3 steps, one START.
 Testnet only. Testnet coins have NO value. Mainnet is not touched.
+
+WHAT CHANGED IN v45 (2026-12-25 domain site parser)
+- Bundled gateway re-synced to current source: .kat domain site
+  parser (siteHistory, owner-authorized single-file websites
+  <=65,000 bytes, latest version + history), UTXO pagination,
+  token-bucket rate limit. Local gateway now sees domain websites
+  same as public gateway. See RELEASE-NOTES-v45.txt.
+
+WHAT CHANGED IN v44 (2026-12-25 seed verdict + bootstrap)
+- Settings > Connect Seed Now: exact DNS/TCP/ban/handshake verdict
+  + peer table with reasons + exclusive seed-only retry.
+- Fork check by best hash vs public chain (behind vs real fork).
+- Seed retry never gives up (backoff capped 300s).
+- Settings > Import Bootstrap: verified canonical snapshot import,
+  wallets backed up, old chain renamed never deleted, rollback on
+  mismatch. See RELEASE-NOTES-v44.txt + bootstrap\README-BOOTSTRAP.txt.
+
+WHAT CHANGED IN v43 (2026-12-25 stale-tip recovery fix)
+- Seed dial now counts success ONLY when the anchor itself is in
+  peerinfo (v42 counted any peer, e.g. the other home PC on a
+  stale fork, and never actually joined the seed).
+- STALE TIP now self-recovers: app auto-repair force-reconnects
+  the seed (drops stale-fork peers + fresh anchor handshake,
+  up to 3 cycles) instead of showing All running forever.
+- Miner stays held on a stale tip; Safe resync unchanged.
+
+WHAT CHANGED IN v42 (2026-12-25 stale-tip / Step-4 hang fix)
+- Gateway starts instantly and indexes in the background; a slow
+  indexer can no longer stall START at Step 4 or starve the miner.
+- Seed anchor is dialed even if you already have a peer (one peer
+  can be another home PC on a stale fork). Peer list, local height,
+  best hash, tip age and public height are shown in the log.
+- STALE TIP warning when the last block is old / height far behind
+  public: one-click miner is held (no mining a stale template);
+  8 Mine KAT still solo-mines if you choose.
+- Dashboard hashrate is your MEASURED miner rate, not an estimate.
+- Settings > Safe resync / reindex: wallet backup copy, dated
+  chain-index backup (blocks/keys never deleted), rebuild + seed
+  re-dial. Use when height is stuck far behind.
+- v41 locked working rules all kept (txindex repair, cookie wait,
+  beginner move, portable any drive, miner low threads).
 
 INSTALL (2 minutes, nothing else to install)
 1. Unzip this whole folder somewhere simple, e.g. your Desktop or
@@ -14,7 +55,7 @@ INSTALL (2 minutes, nothing else to install)
    - If Windows Firewall asks about katd: Allow on Private networks.
 3. Press the big Play circle (or START). Done - one Play does
    EVERYTHING, in order: node -> wallets -> faucet -> gateway ->
-   public link -> miner LAST (thermal-safe, see below). You never need the Advanced folder
+   miner (thermal-safe) -> public link LAST (never blocks mining). You never need the Advanced folder
    or any .bat file; those stay for advanced users only, and
    the same tools are buttons in Settings/Plugins inside the app.
    The word under the circle flips the moment you tap:

@@ -998,8 +998,18 @@ export function createMarkets({ indexer, feeRecipient, storePath,
       if (!ctx.writeOriginOk(req.headers.origin)) {
         return fail(req, res, 403, 'ORIGIN_NOT_ALLOWED');
       }
-      if (!ctx.rateOk(ctx.clientIp) || !ctx.writeRateOk(ctx.clientIp)) {
-        return fail(req, res, 429, 'RATE_LIMITED');
+      const readGate = ctx.rateCheck ? ctx.rateCheck(ctx.clientIp)
+        : { ok: ctx.rateOk(ctx.clientIp) };
+      if (!readGate.ok) {
+        return ctx.rateLimited ? ctx.rateLimited(req, res, readGate)
+          : fail(req, res, 429, 'RATE_LIMITED');
+      }
+      const writeGate = ctx.writeRateCheck
+        ? ctx.writeRateCheck(ctx.clientIp)
+        : { ok: ctx.writeRateOk(ctx.clientIp) };
+      if (!writeGate.ok) {
+        return ctx.rateLimited ? ctx.rateLimited(req, res, writeGate)
+          : fail(req, res, 429, 'RATE_LIMITED');
       }
       if (!/^application\/json\b/.test(req.headers['content-type'] || '')) {
         return fail(req, res, 415, 'JSON_ONLY');
@@ -1012,7 +1022,12 @@ export function createMarkets({ indexer, feeRecipient, storePath,
     if (!ctx.readOriginOk(req.headers.origin)) {
       return fail(req, res, 403, 'ORIGIN_NOT_ALLOWED');
     }
-    if (!ctx.rateOk(ctx.clientIp)) return fail(req, res, 429, 'RATE_LIMITED');
+    const readGate2 = ctx.rateCheck ? ctx.rateCheck(ctx.clientIp)
+      : { ok: ctx.rateOk(ctx.clientIp) };
+    if (!readGate2.ok) {
+      return ctx.rateLimited ? ctx.rateLimited(req, res, readGate2)
+        : fail(req, res, 429, 'RATE_LIMITED');
+    }
     refresh();
     const q = ctx.query || new URLSearchParams();
     const limit = Math.min(100, Math.max(1,

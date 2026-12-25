@@ -1,4 +1,4 @@
-# KAT APP backend start (v41 beginner-move; v40 visible-step auto-repair portable) - non-interactive, GUI-driven, dependency-aware.
+# KAT APP backend start (v42 gateway-nonblocking + stale-tip/seed-reconnect; v41 beginner-move) - non-interactive, GUI-driven, dependency-aware.
 # v22: ONE Play/START activates every piece; beginner never needs the
 # Advanced .bat files (kept for advanced users). Services left running
 # by an older package folder are adopted when identity-checked (miner
@@ -31,8 +31,9 @@
 # Unknown programs holding a port are NEVER killed.
 param([string]$Address = '', [int]$Threads = 0, [string]$Mode = '--light',
       [ValidateSet('all','node','miner','faucet','gateway','tunnel',
-                   'check-seed','check-earnings','fund-faucet')]
-      [string]$Only = 'all')
+                   'check-seed','check-earnings','fund-faucet','resync',
+                   'connect-seed','import-bootstrap')]
+      [string]$Only = 'all', [string]$BootstrapPath = '')
 $ErrorActionPreference = 'Continue'
 $script:backendStarted = Get-Date
 $root    = Split-Path $PSScriptRoot -Parent
@@ -144,7 +145,7 @@ try {
   } catch { $logs = Join-Path $env:TEMP 'kat-logs'; try { New-Item -ItemType Directory -Path $logs -Force | Out-Null } catch {} }
 }
 $logFile = Join-Path $logs 'app-start.log'
-$script:pkgVersion = 'v41'
+$script:pkgVersion = 'v45'
 # v35/v36 diagnostics: shared across versions in the datadir, so a
 # connection failure leaves evidence even if this folder is deleted.
 $diagFile = Join-Path $datadir 'diagnostics.log'
@@ -595,7 +596,7 @@ $required = @('node\katd.exe','node\kat-cli.exe','node\kat.conf','miner\kat-mine
   'tunnel\start-tunnel.ps1','app\kat-app.ps1','app\resolve-datadir.ps1')
 $missing = @($required | Where-Object { -not (Test-Path (Join-Path $root $_)) })
 if ($missing.Count -gt 0) {
-  $msg = "Package is incomplete - missing: $($missing -join ', '). Re-unzip the full v40 package into a new folder. Your chain in $datadir is untouched."
+  $msg = "Package is incomplete - missing: $($missing -join ', '). Re-unzip the full v45 package into a new folder. Your chain in $datadir is untouched."
   Log "FAILED: $msg"; Write-Status 'failed' 'preflight' $msg; Exit-Backend 1
 }
 $firstRun = $firstRunDatadir
@@ -617,7 +618,7 @@ try {
   } elseif ($freeMB -lt 1024) { Log "WARNING: only $freeMB MB free on this drive - the chain will grow. Consider freeing space." }
 } catch {}
 if (-not $nodeExe) {
-  Log 'Bundled runtime missing (runtime\node.exe) and no Node.js on this PC - faucet/gateway/public link cannot run. Re-unzip the full v40 package.'
+  Log 'Bundled runtime missing (runtime\node.exe) and no Node.js on this PC - faucet/gateway/public link cannot run. Re-unzip the full v45 package.'
 }
 # v40: unblock our own binaries/scripts (Mark-of-the-Web from the
 # zip download). On a new external/USB folder SmartScreen/AV could
@@ -657,7 +658,21 @@ function Dial-Seed {
   # banlist check for the seed, DNS + TCP diagnostics, 3 rounds.
   $pc = Invoke-Cli @('getconnectioncount')
   $peers = if ($pc.Code -eq 0) { [int]$pc.Out.Trim() } else { 0 }
-  if ($peers -gt 0) { Log "Seed peer: already connected (peers $peers)."; return $true }
+  # v42 ROOT-CAUSE FIX: v41 returned here whenever peers>0. One peer
+  # can be the OTHER home PC on the same stale fork (seen live
+  # 2026-12-25: h2047 peers=1, canonical h2258+, tip 14.8h old) -
+  # the seed was never dialed and stale counted as synced. Now the
+  # seed is dialed unless a seed address is already in peerinfo.
+  $seedConnected = $false
+  try {
+    $pi0 = (Invoke-Cli @('getpeerinfo')).Out | ConvertFrom-Json
+    foreach ($peer in @($pi0)) {
+      Log "Peer: $($peer.addr) inbound=$($peer.inbound) synced_height=$($peer.synced_blocks) starting_height=$($peer.startingheight) version=$($peer.subver)"
+      if ([string]$peer.addr -match '^3\.143\.3\.104:') { $seedConnected = $true }
+    }
+  } catch {}
+  if ($seedConnected) { Log "Seed peer: anchor already connected (peers $peers)."; return $true }
+  if ($peers -gt 0) { Log "Peers $peers but the SEED anchor is not one of them - dialing seed anyway (a lone peer can be a stale fork). " }
   try {
     $dns = [System.Net.Dns]::GetHostAddresses('testnet-seed.8ie8ieengine.xyz') |
       ForEach-Object { $_.IPAddressToString }
@@ -680,23 +695,203 @@ function Dial-Seed {
       Invoke-Cli @('addnode', $target, 'onetry') | Out-Null
     }
     Log "Dialing seed round $round/3: $($script:seedTargets -join ' + ') (outbound P2P only)..."
+    Write-Status 'starting' 'sync' "Connecting to seed testnet-seed.8ie8ieengine.xyz:19333 (round $round/3) - expect seed peer, then headers climb to public tip, then height follows..."
     $deadline = (Get-Date).AddSeconds(10)
     while ((Get-Date) -lt $deadline) {
       if (Test-Cancelled) { return $false }
-      $pc = Invoke-Cli @('getconnectioncount')
-      if ($pc.Code -eq 0 -and [int]$pc.Out.Trim() -gt 0) {
-        Log "Seed peer CONNECTED (peers $($pc.Out.Trim()))."
-        try {
-          $pi = (Invoke-Cli @('getpeerinfo')).Out | ConvertFrom-Json
-          foreach ($peer in @($pi)) { Diag "peer addr=$($peer.addr) inbound=$($peer.inbound) subver=$($peer.subver) startingheight=$($peer.startingheight)" }
-        } catch {}
-        return $true
-      }
+      # v43: success = the ANCHOR in peerinfo, never just peers>0.
+      # v42 returned 'Seed peer CONNECTED' instantly when the other
+      # home PC (stale fork peer) was the only peer - seed never
+      # actually joined, tip stayed stale, app said all running.
+      try {
+        $pi = (Invoke-Cli @('getpeerinfo')).Out | ConvertFrom-Json
+        foreach ($peer in @($pi)) {
+          if ([string]$peer.addr -match '^3\.143\.3\.104:') {
+            Log "Seed peer CONNECTED: anchor $($peer.addr) synced_blocks=$($peer.synced_blocks) startingheight=$($peer.startingheight) (peers $(@($pi).Count))."
+            return $true
+          }
+        }
+      } catch {}
       Start-Sleep -Milliseconds 750
     }
   }
-  Log 'Seed peer NOT connected after 3 rounds (peers 0). See the DNS/TCP lines above lines say whether this PC can reach the anchor at all. Local mining continues; the app self-heal re-dials.'
+  Log 'Seed anchor NOT connected after 3 rounds (other peers may exist - they do not count). See the DNS/TCP lines above lines say whether this PC can reach the anchor at all. Local mining continues; the app self-heal re-dials.'
   Diag 'seed dial FAILED after 3 rounds, peers=0'
+  return $false
+}
+function Force-SeedReconnect {
+  # v43 stale-tip recovery: a connected-but-not-serving anchor or a
+  # stale-fork peer pair can pin headers forever. Drop the anchor
+  # connection, clear bans, disconnect non-anchor peers that are
+  # not ahead of us, then dial fresh. Wallets/blocks untouched.
+  try { Invoke-Cli @('clearbanned') | Out-Null } catch {}
+  try {
+    $pi = (Invoke-Cli @('getpeerinfo')).Out | ConvertFrom-Json
+    $localH = 0
+    try { $localH = [int]((Invoke-Cli @('getblockcount')).Out.Trim()) } catch {}
+    foreach ($peer in @($pi)) {
+      $addr = [string]$peer.addr
+      $ahead = ($null -ne $peer.synced_blocks -and [int]$peer.synced_blocks -gt ($localH + 5)) -or
+               ($null -ne $peer.startingheight -and [int]$peer.startingheight -gt ($localH + 5))
+      if ($addr -match '^3\.143\.3\.104:') {
+        Log "Stale recovery: disconnecting anchor $addr for a fresh handshake (synced_blocks=$($peer.synced_blocks))."
+        Invoke-Cli @('disconnectnode', $addr) | Out-Null
+      } elseif (-not $ahead) {
+        Log "Stale recovery: disconnecting non-anchor peer $addr (synced_blocks=$($peer.synced_blocks), not ahead of local $localH - possible stale fork)."
+        Invoke-Cli @('disconnectnode', $addr) | Out-Null
+      }
+    }
+  } catch {}
+  foreach ($target in $script:seedTargets) {
+    Invoke-Cli @('addnode', $target, 'remove') | Out-Null
+  }
+  Start-Sleep -Seconds 2
+  return Dial-Seed
+}
+
+# ================= v44 CONNECT SEED NOW + FORK CHECK =================
+# v43 proof (2026-12-25): STALE/FORK local h2047 tip 15.4h, public
+# h2277, peers 1, seed force-reconnect x3 failed, miner held. Safe
+# resync/reindex cannot fix a peer/fork problem. v44 gives one
+# button with an exact verdict per step, and a best-hash fork check
+# against the public gateway block at the LOCAL height.
+function Get-PublicJson([string]$path) {
+  try {
+    $req = [System.Net.HttpWebRequest]::Create("https://gateway.8ie8ieengine.xyz$path")
+    $req.Timeout = 8000; $req.ReadWriteTimeout = 8000
+    $resp = $req.GetResponse()
+    $reader = New-Object System.IO.StreamReader($resp.GetResponseStream())
+    $body = $reader.ReadToEnd(); $reader.Close(); $resp.Close()
+    return ($body | ConvertFrom-Json)
+  } catch { return $null }
+}
+function Get-ForkVerdict {
+  # Returns a one-line verdict; logs the evidence. Same hash at the
+  # local height on the public chain = behind, NOT a fork (the
+  # h2047 case: public block 2047 hash matched the local tip).
+  $localH = 0; $localHash = ''
+  try {
+    $info = (Invoke-Cli @('getblockchaininfo')).Out | ConvertFrom-Json
+    $localH = [int]$info.blocks; $localHash = [string]$info.bestblockhash
+  } catch { return 'FORK CHECK UNKNOWN: node RPC not answering.' }
+  $pub = Get-PublicJson '/status'
+  if (-not $pub -or $null -eq $pub.height) {
+    return "FORK CHECK UNKNOWN: public gateway unreachable (local h$localH $($localHash.Substring(0,[Math]::Min(16,$localHash.Length)))...). Check internet."
+  }
+  $pubH = [int]$pub.height
+  if ($localH -gt $pubH) {
+    $atPub = ''
+    try { $atPub = (Invoke-Cli @('getblockhash', "$pubH")).Out.Trim() } catch {}
+    if ($atPub -and $pub.bestHash -and $atPub -eq [string]$pub.bestHash) {
+      return "SAME CHAIN, LOCAL AHEAD: local h$localH, public h$pubH, hash at public height matches. Your node is ahead of the anchor - peers should sync FROM you."
+    }
+    return "POSSIBLE FORK: local h$localH is ahead of public h$pubH but hash at h$pubH differs (local $($atPub.Substring(0,[Math]::Min(16,$atPub.Length)))... vs public $([string]$pub.bestHash)). Do not mine until resolved - Import Bootstrap or ask SideKick."
+  }
+  $blk = Get-PublicJson "/block/$localH"
+  if (-not $blk -or -not $blk.block -or -not $blk.block.hash) {
+    return "FORK CHECK UNKNOWN: public block $localH not readable (local h$localH, public h$pubH)."
+  }
+  if ([string]$blk.block.hash -eq $localHash) {
+    if ($localH -eq $pubH) { return "IN SYNC: local h$localH = public h$pubH, best hash matches." }
+    return "SAME CHAIN, BEHIND: local h$localH hash matches public block $localH; public tip h$pubH ($($pubH-$localH) blocks ahead). Not a fork - this PC just needs a working seed peer or a bootstrap snapshot."
+  }
+  return "FORK: local h$localH hash $($localHash.Substring(0,[Math]::Min(16,$localHash.Length)))... does NOT match public block $localH hash $([string]$blk.block.hash). Miner stays held. Fix = Settings > Import Bootstrap (canonical snapshot) - reindex alone cannot fix a fork."
+}
+function Write-PeerTable([int]$localH) {
+  try {
+    $pi = (Invoke-Cli @('getpeerinfo')).Out | ConvertFrom-Json
+    if (@($pi).Count -eq 0) { Log 'Peer table: 0 peers.'; return }
+    foreach ($peer in @($pi)) {
+      $addr = [string]$peer.addr
+      $reason = if ($addr -match '^3\.143\.3\.104:') { 'SEED ANCHOR' }
+        elseif ($null -ne $peer.synced_blocks -and [int]$peer.synced_blocks -gt ($localH + 5)) { 'ahead of local - useful sync peer' }
+        elseif ($peer.inbound) { 'inbound, not ahead - possible stale-fork/LAN peer' }
+        else { 'outbound, not ahead - possible stale-fork/LAN peer' }
+      Log "Peer: $addr inbound=$($peer.inbound) synced=$($peer.synced_blocks) starting=$($peer.startingheight) subver=$($peer.subver) [$reason]"
+    }
+  } catch { Log "Peer table unavailable: $($_.Exception.Message)" }
+}
+function Wait-AnchorPeer([int]$seconds) {
+  $deadline = (Get-Date).AddSeconds($seconds)
+  while ((Get-Date) -lt $deadline) {
+    if (Test-Cancelled) { return $null }
+    try {
+      $pi = (Invoke-Cli @('getpeerinfo')).Out | ConvertFrom-Json
+      foreach ($peer in @($pi)) {
+        if ([string]$peer.addr -match '^3\.143\.3\.104:') { return $peer }
+      }
+    } catch {}
+    Start-Sleep -Milliseconds 750
+  }
+  return $null
+}
+$script:seedReport = ''
+function Connect-SeedNow {
+  # Exact-result seed connection. Every step logs PASS/FAIL so the
+  # verdict names the broken layer: DNS, TCP (firewall/ISP/anchor
+  # port), ban, handshake (anchor P2P not accepting), or sync.
+  $localH = 0
+  try { $localH = [int]((Invoke-Cli @('getblockcount')).Out.Trim()) } catch {}
+  Log "CONNECT SEED NOW: local height $localH. Step 1/6 DNS..."
+  $dnsOk = $false; $dnsTxt = ''
+  try {
+    $dns = [System.Net.Dns]::GetHostAddresses('testnet-seed.8ie8ieengine.xyz') |
+      ForEach-Object { $_.IPAddressToString }
+    $dnsTxt = ($dns -join ', '); $dnsOk = ($dnsTxt -match '3\.143\.3\.104')
+    Log "  DNS testnet-seed.8ie8ieengine.xyz -> $dnsTxt $(if ($dnsOk) {'(matches anchor IP)'} else {'(WARNING: not the anchor IP 3.143.3.104 - stale DNS)'})"
+  } catch { Log "  DNS FAILED: $($_.Exception.Message) (IP dial still tried)" }
+  Log 'Step 2/6 TCP probe outbound 19333 (firewall/antivirus/ISP/anchor port)...'
+  $tcpIp = Test-SeedTcp '3.143.3.104' 19333
+  $tcpHost = Test-SeedTcp 'testnet-seed.8ie8ieengine.xyz' 19333
+  Log "  TCP 3.143.3.104:19333 reachable=$tcpIp ; testnet-seed.8ie8ieengine.xyz:19333 reachable=$tcpHost"
+  Log 'Step 3/6 banlist...'
+  try {
+    $banned = (Invoke-Cli @('listbanned')).Out
+    if ($banned -match '3\.143\.3\.104') {
+      Log '  Anchor IP was BANNED in this datadir - clearing bans.'
+      Invoke-Cli @('clearbanned') | Out-Null
+    } else { Log '  Anchor not banned here. (Anchor-side ban cannot be seen from this PC.)' }
+  } catch { Log '  Banlist check unavailable - clearing bans anyway.'; try { Invoke-Cli @('clearbanned') | Out-Null } catch {} }
+  Log 'Step 4/6 peer table before dial...'
+  Write-PeerTable $localH
+  Log 'Step 5/6 addnode + onetry (IP + hostname), wait 20s for anchor handshake...'
+  foreach ($target in $script:seedTargets) {
+    $r = Invoke-Cli @('addnode', $target, 'add')
+    if ($r.Code -ne 0 -and $r.Out -notmatch 'already') { Log "  addnode $target note: $($r.Out.Trim())" }
+    Invoke-Cli @('addnode', $target, 'onetry') | Out-Null
+  }
+  $anchor = Wait-AnchorPeer 20
+  if (-not $anchor) {
+    Log 'Step 6/6 exclusive retry: disconnect non-anchor peers that are not ahead (stale-fork pair), re-dial seed only, wait 20s...'
+    try {
+      $pi = (Invoke-Cli @('getpeerinfo')).Out | ConvertFrom-Json
+      foreach ($peer in @($pi)) {
+        $ahead = ($null -ne $peer.synced_blocks -and [int]$peer.synced_blocks -gt ($localH + 5)) -or
+                 ($null -ne $peer.startingheight -and [int]$peer.startingheight -gt ($localH + 5))
+        if ([string]$peer.addr -notmatch '^3\.143\.3\.104:' -and -not $ahead) {
+          Log "  Disconnecting $($peer.addr) (not ahead of local $localH)."
+          Invoke-Cli @('disconnectnode', [string]$peer.addr) | Out-Null
+        }
+      }
+    } catch {}
+    try { Invoke-Cli @('clearbanned') | Out-Null } catch {}
+    foreach ($target in $script:seedTargets) { Invoke-Cli @('addnode', $target, 'onetry') | Out-Null }
+    $anchor = Wait-AnchorPeer 20
+  }
+  Write-PeerTable $localH
+  if ($anchor) {
+    $script:seedReport = "SEED CONNECTED: anchor $($anchor.addr) startingheight=$($anchor.startingheight) synced=$($anchor.synced_blocks). Headers should climb to the public tip, then height follows. Miner un-holds once the tip is fresh."
+    Log $script:seedReport
+    return $true
+  }
+  if (-not $tcpIp -and -not $tcpHost) {
+    $script:seedReport = 'SEED NOT REACHABLE: TCP to 3.143.3.104:19333 failed from this PC. Layers: Windows Firewall/antivirus blocking katd.exe outbound, router/ISP blocking 19333, or anchor P2P port closed (AWS security group - SideKick). Fix: allow katd.exe in Windows Firewall (Private+Public), pause antivirus web-shield test, try another network/hotspot to separate PC vs ISP. Bootstrap snapshot import works without P2P.'
+  } elseif ($tcpIp -or $tcpHost) {
+    $script:seedReport = 'SEED TCP OPEN BUT NO HANDSHAKE: port answers, katd peer never appears. Anchor P2P is not accepting this node (anchor-side ban, maxconnections full, anchor katd down while gateway stays up, or version/message-start mismatch). SideKick: check anchor getpeerinfo/listbanned/maxconnections and that katd (not just gateway) is running. Bootstrap snapshot import bypasses this.'
+  } else {
+    $script:seedReport = 'SEED NOT CONNECTED: see DNS/TCP lines above.'
+  }
+  Log $script:seedReport
   return $false
 }
 function Wait-NodeSync {
@@ -719,7 +914,50 @@ function Wait-NodeSync {
       return
     }
     if ($headers -le $blocks) {
-      Log "Node sync: synced at height $blocks (peers $peers)."
+      # v42: headers==blocks is NOT synced when the tip is old.
+      # Tip age + best hash + public height decide stale/fork.
+      $tipAge = $null; $bestHash = ''
+      try {
+        $bestHash = [string]$info.bestblockhash
+        $hdr = (Invoke-Cli @('getblockheader', $bestHash)).Out | ConvertFrom-Json
+        if ($hdr.time) { $tipAge = [int]([DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - [long]$hdr.time) }
+      } catch {}
+      $pubHeight = $null
+      try {
+        $pub = Get-Json 'https://gateway.8ie8ieengine.xyz/status'
+        if ($pub -and $null -ne $pub.height) { $pubHeight = [int]$pub.height }
+      } catch {}
+      $ageTxt = if ($null -ne $tipAge) { "$([Math]::Round($tipAge/3600,1))h old" } else { 'age unknown' }
+      $pubTxt = if ($null -ne $pubHeight) { ", public chain height $pubHeight" } else { '' }
+      Log "Node tip: height $blocks besthash $($bestHash.Substring(0,[Math]::Min(16,$bestHash.Length)))... tip $ageTxt, peers $peers$pubTxt."
+      $stale = ($null -ne $tipAge -and $tipAge -gt 900) -or
+               ($null -ne $pubHeight -and ($pubHeight - $blocks) -gt 5)
+      if (-not $stale) {
+        Log "Node sync: synced at height $blocks (peers $peers)."
+        return
+      }
+      if ($script:staleCycles -lt 3) {
+        $script:staleCycles++
+        Log "STALE TIP WARNING (recovery $($script:staleCycles)/3): local height $blocks ($ageTxt$pubTxt) - isolated or fork. Force-reconnecting seed (drop stale peers + fresh anchor handshake), waiting up to 60s for headers to advance..."
+        Write-Status 'starting' 'sync' "Stale tip: local height $blocks ($ageTxt$pubTxt). Force-reconnecting seed (try $($script:staleCycles)/3)..."
+        [void](Force-SeedReconnect)
+        $waitUntil = (Get-Date).AddSeconds(60)
+        while ((Get-Date) -lt $waitUntil -and -not (Test-Cancelled)) {
+          Start-Sleep -Seconds 3
+          try {
+            $info2 = (Invoke-Cli @('getblockchaininfo')).Out | ConvertFrom-Json
+            if ([int]$info2.headers -gt $blocks) {
+              Log "Headers advancing after seed re-dial: $($info2.blocks) of $($info2.headers) - syncing for real now."
+              break
+            }
+          } catch {}
+        }
+        continue
+      }
+      $script:nodeStale = $true
+      $verdict = Get-ForkVerdict
+      Log "Fork check: $verdict"
+      Mark-Down 'node sync' "STALE/FORK WARNING: local height $blocks, tip $ageTxt$pubTxt, peers $peers. $verdict Miner is HELD so it does not mine a stale template. Next: Settings > Connect Seed Now (exact DNS/TCP/handshake verdict), or Settings > Import Bootstrap (canonical snapshot, works without P2P). Safe resync/reindex alone cannot fix a peer/fork problem. App keeps retrying the seed with backoff - it does not give up after 3 tries."
       return
     }
     if (Test-Cancelled) { return }
@@ -736,6 +974,9 @@ function Wait-NodeSync {
   }
 }
 $script:nodeStillLoading = $false
+$script:nodeStale = $false
+$script:staleCycles = 0
+$script:nodeExtraArgs = @()
 function Stop-StaleOwnKatd {
   # Identity-checked stale-node repair: katd.exe is OUR program name
   # and these are OUR fixed ports. A katd that is not answering RPC
@@ -788,7 +1029,7 @@ function Ensure-Node {
       }
     } catch { Diag "katd identity check unavailable: $($_.Exception.Message)" }
     if ($staleNode) {
-      Log 'Old katd from another package folder is running - stopping it cleanly and restarting the v40 node (chain + wallets kept in the datadir).'
+      Log 'Old katd from another package folder is running - stopping it cleanly and restarting the v45 node (chain + wallets kept in the datadir).'
       Invoke-Cli @('stop') | Out-Null
       if (-not (Wait-Until { -not (Test-Rpc) } 30)) {
         Log 'Old node did not stop in 30s - adopting it rather than killing anything. STOP everything, then START, to upgrade the node.'
@@ -863,7 +1104,7 @@ function Ensure-Node {
   # renamed to a dated .broken backup (never deleted) and recreated;
   # datadir lock -> stale own katd closed. Everything else fails
   # plainly with the reason named.
-  $extraArgs = @(); $repairsDone = @{}; $txindexRebuild = $false
+  $extraArgs = @($script:nodeExtraArgs); $repairsDone = @{}; $txindexRebuild = $false
   while ($true) {
     $nodeProc = $null
     try {
@@ -1019,8 +1260,8 @@ function Ensure-Wallets {
 
 # ================= MINER =================
 function Ensure-Miner {
-  Write-Status 'starting' 'miner' 'Step 6 of 6: starting the miner (last, thermal-safe)...'
-  Log 'STEP 6 of 6: miner.'
+  Write-Status 'starting' 'miner' 'Step 5 of 6: starting the miner (thermal-safe, before public link)...'
+  Log 'STEP 5 of 6: miner.'
   $mineAddr = ($Address.Trim() -replace '\s','')
   if ($mineAddr) {
     $v = Invoke-Cli @('validateaddress', $mineAddr)
@@ -1113,7 +1354,7 @@ function Find-Faucet {
 function Ensure-Faucet {
   Write-Status 'starting' 'faucet' 'Step 3 of 6: starting the faucet (this PC only)...'
   Log 'STEP 3 of 6: faucet.'
-  if (-not $nodeExe) { Mark-Down 'faucet' 'bundled runtime\node.exe is missing. Re-unzip the full v40 package.'; return $false }
+  if (-not $nodeExe) { Mark-Down 'faucet' 'bundled runtime\node.exe is missing. Re-unzip the full v45 package.'; return $false }
   $fp = Find-Faucet
   if ($fp) {
     $script:faucetPort = $fp
@@ -1149,7 +1390,7 @@ function Get-GatewayHealth($p) { return (Get-Json "http://127.0.0.1:$p/health") 
 function Ensure-Gateway {
   Write-Status 'starting' 'gateway' 'Step 4 of 6: starting the gateway (explorer + faucet claim)...'
   Log 'STEP 4 of 6: gateway.'
-  if (-not $nodeExe) { Mark-Down 'gateway' 'bundled runtime\node.exe is missing. Re-unzip the full v40 package.'; return $false }
+  if (-not $nodeExe) { Mark-Down 'gateway' 'bundled runtime\node.exe is missing. Re-unzip the full v45 package.'; return $false }
   $configFile = Join-Path $datadir 'gateway-config.txt'   # shared across versions
   $wantFaucet = if ($script:faucetPort) { "$($script:faucetPort)" } else { 'none' }
   # v35: stamp includes package + gateway file hash. v34 stamped
@@ -1228,7 +1469,7 @@ function Ensure-Gateway {
   Log "Starting gateway on 127.0.0.1:$chosen (read-only; faucet claim proxied with caps)..."
   Start-Min $nodeExe @('testnet-gateway.mjs') (Join-Path $root 'gateway') 'gateway'
   $found = $null
-  $deadline = (Get-Date).AddSeconds(60)  # v38: indexer load off USB
+  $deadline = (Get-Date).AddSeconds(25)  # v42: gateway listens first, indexes in background - health is fast or it is broken
   while ((Get-Date) -lt $deadline -and -not (Test-Cancelled) -and -not $found) {
     foreach ($p in 19887..19896) {
       $h = Get-GatewayHealth $p
@@ -1243,7 +1484,8 @@ function Ensure-Gateway {
     return $true
   }
   $lastErr = Show-LogTail 'gateway.err.log' (Join-Path $logs 'gateway.err.log')
-  Mark-Down 'gateway' "it did not answer in 60s. Last error: $lastErr"
+  $gwLogTail = Get-LastErrorLine @(Get-LogTail (Join-Path $logs 'gateway.log') 6)
+  Mark-Down 'gateway' "no /health answer in 25s on port $chosen (indexer state unknown - gateway process may have died; port $chosen may be blocked by antivirus/firewall). Last error: $lastErr $gwLogTail Node/faucet/miner keep running; press START to retry gateway in background."
   return $false
 }
 
@@ -1289,8 +1531,8 @@ function Stop-StaleTunnel {
   return $stopped
 }
 function Ensure-Tunnel {
-  Write-Status 'starting' 'tunnel' 'Step 5 of 6: opening the public link (gateway only)...'
-  Log 'STEP 5 of 6: public link.'
+  Write-Status 'starting' 'tunnel' 'Step 6 of 6: opening the public link (gateway only, last - never blocks miner)...'
+  Log 'STEP 6 of 6: public link.'
   if (-not $script:gatewayPort) {
     Mark-Down 'public link' 'the gateway is down, so there is nothing safe to expose. Fix the gateway first.'
     return $false
@@ -1399,6 +1641,7 @@ $want = @{
   faucet  = ($Only -in 'all','faucet','gateway','tunnel')
   gateway = ($Only -in 'all','gateway','tunnel')
   tunnel  = ($Only -in 'all','tunnel')
+  resync  = ($Only -eq 'resync')
 }
 if ($Only -eq 'fund-faucet') {
   # 3 MINE + FUND FAUCET: same kat-miner as 8, rewards forced to the
@@ -1407,6 +1650,190 @@ if ($Only -eq 'fund-faucet') {
   $Address = ''
   Log '3 MINE + FUND FAUCET: mining to the faucet wallet (height 101 goal).'
 }
+
+# ================= SAFE RESYNC / REINDEX (v42) =================
+# Settings > Safe resync: stop node cleanly, COPY wallets to a dated
+# backup, RENAME chainstate + txindex to dated .pre-resync backups
+# (never delete blocks, never delete keys), restart with
+# -reindex-chainstate, re-dial seed. Recovery = rename back.
+if ($Only -eq 'resync') {
+  Write-Status 'starting' 'resync' 'Safe resync: backing up wallets, then rebuilding chain index (blocks + keys never deleted)...'
+  Log 'SAFE RESYNC requested. Wallets are copied to a dated backup first; blocks and keys are never deleted.'
+  if (Test-Rpc) {
+    Log 'Stopping node cleanly for resync...'
+    Invoke-Cli @('stop') | Out-Null
+    [void](Wait-Until { -not (Test-Rpc) } 60)
+    [void](Wait-Until { @(Get-Process katd -ErrorAction SilentlyContinue).Count -eq 0 } 30)
+  }
+  if (@(Get-Process katd -ErrorAction SilentlyContinue).Count -gt 0) {
+    $msg = 'Safe resync stopped: katd is still running and would not stop cleanly. Press STOP, wait for Stopped, then Safe resync again. Nothing was moved or deleted.'
+    Log "BLOCKED: $msg"; Write-Status 'failed' 'resync' $msg; Exit-Backend 1
+  }
+  $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+  $backupRoot = Join-Path $datadir "backups\resync-$stamp"
+  try {
+    New-Item -ItemType Directory -Path $backupRoot -Force | Out-Null
+    $walletsDir = Join-Path $datadir 'testnet3\wallets'
+    if (Test-Path $walletsDir) {
+      Copy-Item $walletsDir (Join-Path $backupRoot 'wallets') -Recurse -Force -ErrorAction Stop
+      Log "Wallets backed up (copy) to $backupRoot\wallets - originals untouched."
+    } else { Log 'No wallets folder found to back up (fresh chain) - continuing.' }
+    foreach ($rel in @('testnet3\chainstate','testnet3\indexes\txindex')) {
+      $src = Join-Path $datadir $rel
+      if (Test-Path $src) {
+        $dst = "$src.pre-resync-$stamp"
+        Move-Item -LiteralPath $src -Destination $dst -ErrorAction Stop
+        Log "Renamed $rel -> $dst (backup, NOT deleted)."
+      }
+    }
+  } catch {
+    $msg = "Safe resync backup/rename failed: $($_.Exception.Message) Nothing was deleted. Press START to run normally, or check the chain folder permissions."
+    Log "FAILED: $msg"; Write-Status 'failed' 'resync' $msg; Exit-Backend 1
+  }
+  $script:nodeExtraArgs = @('-reindex-chainstate')
+  $script:staleRedialed = $false; $script:nodeStale = $false
+  Log 'Restarting node with -reindex-chainstate (rebuilds from your blocks; can take minutes on USB, progress shows)...'
+  if (-not (Ensure-Node)) {
+    if ($script:nodeStillLoading) { Exit-Backend 5 }
+    Exit-Backend 1
+  }
+  $h = (Invoke-Cli @('getblockcount')).Out.Trim()
+  $pc2 = (Invoke-Cli @('getconnectioncount')).Out.Trim()
+  $detail = "Safe resync done: height $h, peers $pc2. Wallet backup in backups\resync-$stamp; old chainstate kept as .pre-resync-$stamp. Press START for faucet/gateway/miner."
+  Log $detail; Write-Status 'running' 'resync' $detail
+  Exit-Backend 0
+}
+
+
+# ================= v44 CONNECT SEED NOW (Settings button) =================
+if ($Only -eq 'connect-seed') {
+  if (-not (Test-Rpc)) {
+    $msg = 'Connect Seed Now needs the node running. Press START first (miner stays held while stale), then Settings > Connect Seed Now.'
+    Log $msg; Write-Status 'failed' 'connect-seed' $msg; Exit-Backend 1
+  }
+  Write-Status 'starting' 'connect-seed' 'Connect Seed Now: DNS -> TCP 19333 -> ban clear -> peer table -> addnode handshake -> exclusive retry...'
+  $ok = Connect-SeedNow
+  $verdict = Get-ForkVerdict
+  Log "Fork check: $verdict"
+  $detail = "$($script:seedReport) $verdict"
+  if ($ok) { Write-Status 'running' 'connect-seed' $detail; Exit-Backend 0 }
+  Write-Status 'degraded' 'connect-seed' $detail; Exit-Backend 2
+}
+
+# ================= v44 IMPORT BOOTSTRAP SNAPSHOT =================
+# Canonical blocks+chainstate snapshot (anchor-made, manifest+SHA256
+# verified) for PCs that cannot reach the seed P2P. Wallets are
+# COPIED to a dated backup; old blocks/chainstate/indexes are
+# RENAMED .pre-bootstrap-<stamp>, never deleted; keys never touched.
+# Any verify failure before the swap = nothing moved. Height/hash
+# mismatch after import = automatic rollback to the renamed dirs.
+if ($Only -eq 'import-bootstrap') {
+  $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+  function Fail-Bootstrap([string]$m) {
+    Log "IMPORT BOOTSTRAP BLOCKED: $m"
+    Write-Status 'failed' 'import-bootstrap' "Import Bootstrap stopped: $m Nothing was deleted."
+    Exit-Backend 1
+  }
+  if (-not $BootstrapPath -or -not (Test-Path -LiteralPath $BootstrapPath)) {
+    Fail-Bootstrap 'no snapshot file chosen (expected a .zip from the anchor, see bootstrap\README-BOOTSTRAP.txt).'
+  }
+  Write-Status 'starting' 'import-bootstrap' 'Import Bootstrap: verifying manifest + SHA256 of every file before anything moves...'
+  $workRoot = Join-Path $datadir "bootstrap-import-$stamp"
+  $snapRoot = $null
+  try {
+    New-Item -ItemType Directory -Path $workRoot -Force | Out-Null
+    if ($BootstrapPath -match '\.zip$') {
+      Expand-Archive -LiteralPath $BootstrapPath -DestinationPath $workRoot -Force -ErrorAction Stop
+      $snapRoot = $workRoot
+    } else { $snapRoot = $BootstrapPath }
+    $manifestFile = Get-ChildItem -LiteralPath $snapRoot -Recurse -Filter 'manifest.json' -ErrorAction Stop |
+      Select-Object -First 1
+    if (-not $manifestFile) { Fail-Bootstrap 'manifest.json not found in the snapshot.' }
+    $snapRoot = $manifestFile.Directory.FullName
+    $man = Get-Content -LiteralPath $manifestFile.FullName -Raw | ConvertFrom-Json
+    if ([string]$man.format -ne 'kat-bootstrap-v1') { Fail-Bootstrap "unknown snapshot format '$($man.format)' (expected kat-bootstrap-v1)." }
+    if ([string]$man.chain -ne 'test') { Fail-Bootstrap "snapshot chain is '$($man.chain)', not test. Refusing." }
+    $expectedGenesis = '0012c65fc8f3f96b0421df4cd5f94a64efa36ca746b473c465ec6bf1575bccbe'
+    if ([string]$man.genesisHash -ne $expectedGenesis) { Fail-Bootstrap 'genesis hash mismatch - this is not a KAT testnet snapshot. Refusing.' }
+    if (-not $man.height -or -not $man.bestHash -or -not $man.files) { Fail-Bootstrap 'manifest missing height/bestHash/files.' }
+    Log "Snapshot manifest: height $($man.height) besthash $($man.bestHash) files $(@($man.files).Count) created $($man.createdUtc) source $($man.source)"
+    $hasBlocks = $false; $hasChainstate = $false
+    foreach ($f in @($man.files)) {
+      $rel = [string]$f.path
+      if ($rel -match '\.\.' -or [System.IO.Path]::IsPathRooted($rel)) { Fail-Bootstrap "unsafe path in manifest: $rel" }
+      $full = Join-Path $snapRoot ($rel -replace '/', '\')
+      if (-not (Test-Path -LiteralPath $full)) { Fail-Bootstrap "snapshot file missing: $rel" }
+      $item = Get-Item -LiteralPath $full
+      if ($f.bytes -and [long]$item.Length -ne [long]$f.bytes) { Fail-Bootstrap "size mismatch: $rel" }
+      $hash = (Get-FileHash -LiteralPath $full -Algorithm SHA256).Hash.ToLower()
+      if ($hash -ne ([string]$f.sha256).ToLower()) { Fail-Bootstrap "SHA256 mismatch: $rel (corrupt or tampered snapshot)." }
+      if ($rel -match '^testnet3/blocks/blk\d+\.dat$') { $hasBlocks = $true }
+      if ($rel -eq 'testnet3/chainstate/CURRENT') { $hasChainstate = $true }
+    }
+    if (-not $hasBlocks -or -not $hasChainstate) { Fail-Bootstrap 'snapshot lacks testnet3/blocks/blk*.dat or testnet3/chainstate/CURRENT.' }
+    Log 'Snapshot verified: manifest, genesis, every SHA256. Stopping node cleanly for the swap...'
+  } catch {
+    if ($_.Exception.Message -match 'Import Bootstrap') { throw }
+    Fail-Bootstrap "verify failed: $($_.Exception.Message)"
+  }
+  if (Test-Rpc) {
+    Invoke-Cli @('stop') | Out-Null
+    [void](Wait-Until { -not (Test-Rpc) } 60)
+    [void](Wait-Until { @(Get-Process katd -ErrorAction SilentlyContinue).Count -eq 0 } 30)
+  }
+  if (@(Get-Process katd -ErrorAction SilentlyContinue).Count -gt 0) {
+    Fail-Bootstrap 'katd would not stop cleanly. Press STOP, wait for Stopped, then Import Bootstrap again.'
+  }
+  $backupRoot = Join-Path $datadir "backups\bootstrap-$stamp"
+  $renamed = @()
+  try {
+    New-Item -ItemType Directory -Path $backupRoot -Force | Out-Null
+    $walletsDir = Join-Path $datadir 'testnet3\wallets'
+    if (Test-Path $walletsDir) {
+      Copy-Item $walletsDir (Join-Path $backupRoot 'wallets') -Recurse -Force -ErrorAction Stop
+      Log "Wallets backed up (copy) to $backupRoot\wallets - originals untouched, keys never deleted."
+    }
+    foreach ($rel in @('testnet3\blocks','testnet3\chainstate','testnet3\indexes')) {
+      $src = Join-Path $datadir $rel
+      if (Test-Path $src) {
+        $dst = "$src.pre-bootstrap-$stamp"
+        Move-Item -LiteralPath $src -Destination $dst -ErrorAction Stop
+        $renamed += ,@($src, $dst)
+        Log "Renamed $rel -> $dst (backup, NOT deleted)."
+      }
+    }
+    Copy-Item (Join-Path $snapRoot 'testnet3\blocks') (Join-Path $datadir 'testnet3\blocks') -Recurse -Force -ErrorAction Stop
+    Copy-Item (Join-Path $snapRoot 'testnet3\chainstate') (Join-Path $datadir 'testnet3\chainstate') -Recurse -Force -ErrorAction Stop
+    Log "Imported snapshot blocks+chainstate at height $($man.height). Starting node to verify..."
+  } catch {
+    Fail-Bootstrap "swap failed: $($_.Exception.Message) Old chain kept as .pre-bootstrap-$stamp (rename back to restore); wallets untouched."
+  }
+  $script:staleCycles = 0; $script:nodeStale = $false
+  $started = Ensure-Node
+  $h = ''; $hashAtMan = ''
+  if ($started -and (Test-Rpc)) {
+    try { $h = (Invoke-Cli @('getblockcount')).Out.Trim() } catch {}
+    try { $hashAtMan = (Invoke-Cli @('getblockhash', "$($man.height)")).Out.Trim() } catch {}
+  }
+  if (-not $started -or -not $h -or [int]$h -lt [int]$man.height -or $hashAtMan -ne [string]$man.bestHash) {
+    Log "IMPORT VERIFY FAILED: node height '$h', hash at $($man.height) '$hashAtMan' vs manifest $($man.bestHash). Rolling back to the renamed old chain..."
+    if (Test-Rpc) { Invoke-Cli @('stop') | Out-Null; [void](Wait-Until { -not (Test-Rpc) } 60) }
+    [void](Wait-Until { @(Get-Process katd -ErrorAction SilentlyContinue).Count -eq 0 } 30)
+    foreach ($rel in @('testnet3\blocks','testnet3\chainstate')) {
+      $src = Join-Path $datadir $rel
+      if (Test-Path $src) { Move-Item -LiteralPath $src -Destination "$src.failed-bootstrap-$stamp" -ErrorAction SilentlyContinue }
+    }
+    foreach ($pair in $renamed) {
+      if (Test-Path $pair[1]) { Move-Item -LiteralPath $pair[1] -Destination $pair[0] -ErrorAction SilentlyContinue }
+    }
+    Fail-Bootstrap "imported chain did not verify at height $($man.height) - rolled back to your old chain (imported copy kept as .failed-bootstrap-$stamp, wallets untouched). Snapshot may be corrupt or from another chain."
+  }
+  $verdict = Get-ForkVerdict
+  $detail = "Bootstrap imported + verified: height $h (manifest $($man.height)), best hash matches. $verdict Old chain kept as .pre-bootstrap-$stamp, wallet backup in backups\bootstrap-$stamp. Press START - miner stays held until the tip is fresh/synced."
+  Log $detail; Write-Status 'running' 'import-bootstrap' $detail
+  Exit-Backend 0
+}
+
 if (-not (Ensure-Node)) {
   if (Test-Cancelled) { Log 'START cancelled by STOP.'; Write-Status 'stopped' 'cancelled' 'Start cancelled.'; Exit-Backend 4 }
   if ($script:nodeStillLoading) { Exit-Backend 5 }
@@ -1428,9 +1855,14 @@ foreach ($piece in @('faucet','gateway','tunnel','miner')) {
   }
 }
 if ($want.faucet)  { [void](Ensure-Faucet) }
-if ($want.gateway) { [void](Ensure-Gateway) }
-if ($want.tunnel)  { [void](Ensure-Tunnel) }
-if ($want.miner)   { [void](Ensure-Miner) }  # v25: miner LAST, link first
+if ($want.gateway) { [void](Ensure-Gateway) }  # v42: 25s cap, non-blocking failure
+# v42: miner BEFORE tunnel (tunnel download/wait 90-240s starved the
+# miner in v41) and HELD on a stale/fork tip for one-click START.
+# Explicit 8 Mine KAT (-Only miner) is the solo override.
+if ($want.miner -and $script:nodeStale -and $Only -eq 'all') {
+  Mark-Down 'miner' 'HELD: local tip is stale/fork (see node sync warning) - mining it would waste power on a template the network will orphan. Fix peers/sync, use Settings > Safe resync, or press 8 Mine KAT to solo-mine anyway.'
+} elseif ($want.miner) { [void](Ensure-Miner) }
+if ($want.tunnel)  { [void](Ensure-Tunnel) }  # v42: public link last
 if (Test-Cancelled) { Log 'START cancelled by STOP - stopping what started.'; Write-Status 'stopped' 'cancelled' 'Start cancelled.'; Exit-Backend 4 }
 
 Diag "run end only=$Only down=$($script:down -join ',') height=$((Invoke-Cli @('getblockcount')).Out.Trim()) peers=$((Invoke-Cli @('getconnectioncount')).Out.Trim()) gatewayPort=$script:gatewayPort faucetPort=$script:faucetPort diagFile=$diagFile"

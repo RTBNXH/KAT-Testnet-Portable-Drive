@@ -1,0 +1,53 @@
+KAT TESTNET APP v44 (2026-12-25) - seed verdict + bootstrap import
+Testnet only, coins NO value, mainnet untouched. v41/v42/v43 kept.
+
+WHY: v43 proof on DeWayn's PC - STALE/FORK local h2047 tip 15.4h,
+public h2277, peers 1, seed force-reconnect x3 failed, miner held
+(correct), node/gateway/faucet/public link running. Reindex alone
+cannot fix a peer/fork problem, so v44 attacks the peer layer.
+
+DIAGNOSIS EVIDENCE (VM, 2026-12-25)
+- Public gateway: height 2277, peers 3, anchor alive.
+- Public block 2047 hash 76a4cddc... matches the local tip hash:
+  SAME CHAIN, BEHIND - not a fork. The PC just has no seed peer.
+- VM fresh-node P2P test (chain=test, connect seed host + IP):
+  BLOCKED BY VM EGRESS PROXY - v2 handshake broken pipe, v1 gets
+  proxy banner bytes 6d757365 ("muse") instead of KAT message
+  start. The VM cannot prove or disprove seed P2P reachability.
+  That verdict must come from DeWayn's PC (Connect Seed Now) or
+  the anchor (SideKick: katd running? listbanned? maxconnections?
+  AWS security group inbound 19333?).
+
+NEW IN v44
+- Settings > Connect Seed Now: exact per-step verdict - DNS
+  resolved IP, TCP outbound 19333 probe, ban clear, peer table
+  with reason per peer (anchor / ahead / stale-fork suspect),
+  addnode+onetry handshake wait, then exclusive retry (disconnect
+  non-anchor not-ahead peers, seed only). Failure names the layer:
+  TCP fail = firewall/antivirus/ISP/anchor port; TCP open + no
+  handshake = anchor not accepting (ban/full/katd down).
+- Fork check by best hash: local hash vs public gateway block at
+  the local height -> IN SYNC / SAME CHAIN BEHIND / FORK, logged
+  on stale warning and after Connect Seed Now.
+- Persistent seed retry: app self-heal never gives up on node/seed
+  sync (backoff 30/60/120/240 then 300s cap, one repair at a
+  time). v43 stopped after 3 seed tries + 5 heals and sat stale.
+- Settings > Import Bootstrap...: canonical blocks+chainstate
+  snapshot (kat-bootstrap-v1, manifest+genesis+SHA256 of every
+  file verified before anything moves). Wallets copied to dated
+  backup, old chain renamed .pre-bootstrap-<date> (never deleted,
+  keys never touched), import verified by height+best hash,
+  automatic rollback on mismatch, seed re-dial, miner held until
+  tip fresh. Works with zero P2P. Format + anchor maker script:
+  bootstrap\README-BOOTSTRAP.txt, advanced\MAKE-BOOTSTRAP-SNAPSHOT.ps1.
+  ANCHOR SNAPSHOT STILL NEEDED from SideKick (VM cannot sync P2P
+  through its proxy, so no snapshot ships in this zip).
+
+DEWAYN ONE-CLICK STEPS
+1. Unzip v44 new folder same drive, KAT-APP.bat, START.
+2. Settings > Connect Seed Now. Screenshot the verdict line.
+   - SEED CONNECTED: watch height climb 2047 -> public tip.
+   - TCP FAILED: allow katd.exe in Windows Firewall, test hotspot.
+   - TCP OPEN NO HANDSHAKE: SideKick anchor check (above).
+3. If seed stays unreachable: get kat-bootstrap-<height>.zip from
+   SideKick, Settings > Import Bootstrap..., pick it, then START.

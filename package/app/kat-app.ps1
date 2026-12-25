@@ -146,7 +146,7 @@ if (-not $mutexAcquired) {
   $activated = $false
   try {
     $shell = New-Object -ComObject WScript.Shell
-    foreach ($title in 'KAT - Killah Audio Tools (Testnet) v41','KAT - Killah Audio Tools (Testnet) v40','KAT - Killah Audio Tools (Testnet) v39','KAT - Killah Audio Tools (Testnet) v38','KAT - Killah Audio Tools (Testnet) v37','KAT - Killah Audio Tools (Testnet) v36','KAT - Killah Audio Tools (Testnet) v26') {
+    foreach ($title in 'KAT - Killah Audio Tools (Testnet) v45','KAT - Killah Audio Tools (Testnet) v44','KAT - Killah Audio Tools (Testnet) v43','KAT - Killah Audio Tools (Testnet) v42','KAT - Killah Audio Tools (Testnet) v41','KAT - Killah Audio Tools (Testnet) v40','KAT - Killah Audio Tools (Testnet) v39','KAT - Killah Audio Tools (Testnet) v38','KAT - Killah Audio Tools (Testnet) v37','KAT - Killah Audio Tools (Testnet) v36','KAT - Killah Audio Tools (Testnet) v26') {
       if ($shell.AppActivate($title)) { $activated = $true; break }
     }
   } catch {}
@@ -176,7 +176,7 @@ $fontBig = New-Object System.Drawing.Font('Segoe UI', 20, [System.Drawing.FontSt
 $fontMono= New-Object System.Drawing.Font('Consolas', 9)
 
 $form = New-Object System.Windows.Forms.Form
-$form.Text = 'KAT - Killah Audio Tools (Testnet) v41'
+$form.Text = 'KAT - Killah Audio Tools (Testnet) v45'
 $form.ClientSize = New-Object System.Drawing.Size(1100, 800)
 $form.MinimumSize = New-Object System.Drawing.Size(1040, 780)
 $form.StartPosition = 'CenterScreen'
@@ -256,7 +256,7 @@ $form.Controls.Add($logo)
 $form.Controls.Add((New-Label 'KAT Node' 94 10 180 34 $fontTitle $ink))
 $runLabel = New-Label (([char]0x25CF) + ' Stopped') 262 20 170 22 $fontH $muted
 $form.Controls.Add($runLabel)
-$form.Controls.Add((New-Label 'Killah Audio Tools - Testnet v41 - coins have NO value - mainnet untouched' 94 46 560 20 $fontSm $muted))
+$form.Controls.Add((New-Label 'Killah Audio Tools - Testnet v45 - coins have NO value - mainnet untouched' 94 46 560 20 $fontSm $muted))
 $connectBtn = New-Button '+ WALLET / PORTAL' 884 18 128 38 $indigo ([System.Drawing.Color]::White) $fontH
 $form.Controls.Add($connectBtn)
 $minBtn = New-Button '-' 1024 18 28 38 $bg $muted $fontH
@@ -429,7 +429,7 @@ $dash.Controls.Add($netCard)
 $netCard.Controls.Add((New-Label 'Network' 22 16 200 24 $fontH $ink))
 $stat['connections'] = New-Stat $netCard 'CONNECTIONS' 22 48 160
 $stat['mempool']     = New-Stat $netCard 'MEMPOOL' 192 48 160
-$stat['hashrate']    = New-Stat $netCard 'HASHRATE (EST.)' 362 48 170
+$stat['hashrate']    = New-Stat $netCard 'MINER HASHRATE (MEASURED)' 362 48 170
 $stat['netsize']     = New-Stat $netCard 'CHAIN SIZE' 542 48 140
 $script:samples = New-Object System.Collections.ArrayList
 $chart = New-Object System.Windows.Forms.Panel
@@ -706,7 +706,7 @@ $setCard.Controls.Add($settingsSummary)
 $settingsStatus = New-Label '' 22 360 1000 20 $fontH $ink
 $setCard.Controls.Add($settingsStatus)
 
-$setCard2 = New-Card 24 412 1052 168
+$setCard2 = New-Card 24 412 1052 216
 $setPage.Controls.Add($setCard2)
 $setCard2.Controls.Add((New-Label 'Folders + safety' 22 16 400 24 $fontH $ink))
 $setLogsBtn = New-Button 'Open logs folder' 22 52 238 34 $softBg $ink $fontSm
@@ -718,9 +718,41 @@ $setCard2.Controls.Add($setDataBtn)
 $moveChainBtn = New-Button 'Move chain to extra drive...' 526 52 300 34 $softBg $ink $fontSm
 $moveChainBtn.Enabled = $true
 $setCard2.Controls.Add($moveChainBtn)
+$resyncBtn = New-Button 'Safe resync / reindex...' 526 92 300 34 $softBg $ink $fontSm
+$resyncBtn.Enabled = $true
+$setCard2.Controls.Add($resyncBtn)
+$resyncBtn.Add_Click({
+  $ask = [System.Windows.Forms.MessageBox]::Show(
+    "Safe resync backs up your wallets (copy), renames the chain index to a dated backup (never deletes blocks or keys), rebuilds it from your blocks, and re-dials the seed.`r`n`r`nUse it when height is stuck far behind / STALE TIP shows. It can take a few minutes on USB.`r`n`r`nContinue?",
+    'KAT - Safe resync', 'YesNo', 'Question')
+  if ($ask -eq 'Yes') {
+    [void](Run-Backend 'start-all.ps1' @('-Only','resync') 'Safe resync: wallet backup + index rebuild + seed re-dial...' 'start')
+  }
+})
+$connectSeedBtn = New-Button 'Connect Seed Now' 22 132 238 34 $softBg $ink $fontSm
+$connectSeedBtn.Enabled = $true
+$setCard2.Controls.Add($connectSeedBtn)
+$connectSeedBtn.Add_Click({
+  [void](Run-Backend 'start-all.ps1' @('-Only','connect-seed') 'Connect Seed Now: DNS, TCP 19333, ban clear, peer table, handshake verdict...' 'start')
+})
+$importBootstrapBtn = New-Button 'Import Bootstrap...' 274 132 238 34 $softBg $ink $fontSm
+$importBootstrapBtn.Enabled = $true
+$setCard2.Controls.Add($importBootstrapBtn)
+$importBootstrapBtn.Add_Click({
+  $dlg = New-Object System.Windows.Forms.OpenFileDialog
+  $dlg.Title = 'Choose the KAT bootstrap snapshot (.zip from the anchor)'
+  $dlg.Filter = 'Bootstrap snapshot (*.zip)|*.zip|All files (*.*)|*.*'
+  if ($dlg.ShowDialog() -ne 'OK') { return }
+  $ask = [System.Windows.Forms.MessageBox]::Show(
+    "Import Bootstrap replaces blocks + chainstate with the verified canonical snapshot (manifest + SHA256 checked first).`r`n`r`nYour wallets are COPIED to a dated backup and never deleted. Your old chain is RENAMED .pre-bootstrap-<date>, never deleted - rollback is automatic if the import does not verify.`r`n`r`nUse it when STALE/FORK shows and Connect Seed Now cannot reach the seed. Continue?",
+    'KAT - Import Bootstrap', 'YesNo', 'Question')
+  if ($ask -eq 'Yes') {
+    [void](Run-Backend 'start-all.ps1' @('-Only','import-bootstrap','-BootstrapPath',('"' + $dlg.FileName + '"')) 'Import Bootstrap: verify manifest/SHA256, backup wallets, swap chain, verify height...' 'start')
+  }
+})
 $chainPathLabel = New-Label "Chain folder now: $datadir (reused, never wiped)" 22 96 1000 20 $fontSm $ink
 $setCard2.Controls.Add($chainPathLabel)
-$setCard2.Controls.Add((New-Label 'RPC 127.0.0.1:19332 and faucet stay on this PC; the public link exposes only the gateway. Unknown programs are never killed. Testnet only - coins have NO value.' 22 120 1000 36 $fontSm $muted))
+$setCard2.Controls.Add((New-Label 'Stale/fork? Connect Seed Now first (exact verdict). Seed unreachable? Import Bootstrap (canonical snapshot). Safe resync/reindex alone cannot fix peers/fork. RPC/faucet stay on this PC. Testnet only - coins have NO value.' 22 174 1000 36 $fontSm $muted))
 
 # ---------- bottom strip: status + public link ----------
 $statusLine = New-Label 'Tap the Mining circle. Everything else happens for you.' 24 722 430 40 $fontH $ink
@@ -1772,6 +1804,7 @@ $timer.Add_Tick({
     # Fill only a BLANK box - never overwrite an address being typed.
     $addrBox.Text = [string]$st.faucetAddr; $addrBox.SelectionStart = 0
   }
+  $script:tipStale = $false
   if ($st.nodeUp) {
     $height = [int]$st.height
     $runLabel.Text = ([char]0x25CF) + ' Running'; $runLabel.ForeColor = $green
@@ -1784,11 +1817,21 @@ $timer.Add_Tick({
     $headers = if ($null -ne $st.headers) { [int]$st.headers } else { $height }
     $peerN = if ($null -ne $st.peers) { [int]$st.peers } else { 0 }
     if ($peerN -gt 0 -and $headers -gt $height) {
-      $runLabel.Text = ([char]0x25CF) + " Syncing $height of $headers headers"
+      $runLabel.Text = ([char]0x25CF) + " Syncing - height $height of $headers headers, peers $peerN (headers first, height follows)"
       $runLabel.ForeColor = $orange
     } elseif ($peerN -eq 0) {
-      $runLabel.Text = ([char]0x25CF) + ' Running - 0 peers, seed not connected (self-heal re-dialing)'
+      $runLabel.Text = ([char]0x25CF) + " Connecting - height $height / headers $headers, 0 peers, dialing seed testnet-seed.8ie8ieengine.xyz:19333 (auto-retry; if 0 peers after 3 min, check internet/firewall outbound 19333, then START once)"
       $runLabel.ForeColor = $green
+    }
+    # v42 stale/fork warning: tip block time old = not synced, however
+    # many peers. Best hash + peer max height shown in Plugins log.
+    if ($st.blocks -and $st.blocks[0] -and [long]$st.blocks[0][2] -gt 0) {
+      $tipAgeSec = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - [long]$st.blocks[0][2]
+      if ($tipAgeSec -gt 900 -and $headers -le $height) {
+        $script:tipStale = $true
+        $runLabel.Text = ([char]0x25A0) + " STALE TIP - local height $height / headers $headers, last block $(Format-Ago ([long]$st.blocks[0][2])), peers $peerN - connecting to seed testnet-seed.8ie8ieengine.xyz:19333, auto-repair force-reconnects. Expect: seed peer appears -> headers climb to public tip -> height follows -> stale clears."
+        $runLabel.ForeColor = $orange
+      }
     }
     $sizeB = [double]$st.sizeOnDisk
     $sizeTxt = if ($sizeB -ge 1GB) { '{0:N2} GB' -f ($sizeB / 1GB) }
@@ -1804,8 +1847,15 @@ $timer.Add_Tick({
     } else { 'Faucet coins are mature - real testnet drips can send.' }
     if ($null -ne $st.peers) { $stat['peers'].Text = "$($st.peers)"; $stat['connections'].Text = "$($st.peers)" }
     if ($null -ne $st.mempoolBytes) { $stat['mempool'].Text = ('{0:N1} KB' -f ([double]$st.mempoolBytes / 1KB)) }
+    # v42: dashboard hashrate is the MEASURED miner rate from its log
+    # (fresh <30s), never the static-looking network estimate (the
+    # 46.7 H/s that never moved). Network est. stays in Benchmark.
+    if ($minerOn -and $null -ne $st.minerHashps -and
+        ($null -eq $st.minerLogAgeSec -or [int]$st.minerLogAgeSec -lt 30)) {
+      $stat['hashrate'].Text = Format-Hash ([double]$st.minerHashps)
+    } elseif ($minerOn) { $stat['hashrate'].Text = 'measuring...' }
+    else { $stat['hashrate'].Text = '-' }
     if ($st.hashps -and [double]$st.hashps -gt 0) {
-      $stat['hashrate'].Text = Format-Hash ([double]$st.hashps)
       $bench['bhash'].Text = Format-Hash ([double]$st.hashps)
       [void]$script:samples.Add([double]$st.hashps)
       if ($script:samples.Count -gt 60) { $script:samples.RemoveAt(0) }
@@ -1925,7 +1975,7 @@ $timer.Add_Tick({
   } else {
     Update-PlayState 'Stopped'
   }
-  $allOk = (($null -eq $st.peers -or [int]$st.peers -gt 0) -and $svc['node'] -eq 'Running' -and $svc['miner'] -eq 'Running' -and
+  $allOk = ((-not $script:tipStale) -and ($null -eq $st.peers -or [int]$st.peers -gt 0) -and $svc['node'] -eq 'Running' -and $svc['miner'] -eq 'Running' -and
             $svc['faucet'] -eq 'Running' -and $svc['gateway'] -eq 'Running' -and
             $svc['tunnel'] -eq 'Running')
   if ($allOk) {
@@ -1938,26 +1988,30 @@ $timer.Add_Tick({
     $missing = $null
     if (-not $st.nodeUp) { $missing = 'node' }
     elseif ($null -ne $st.peers -and [int]$st.peers -eq 0) { $missing = 'node' }  # v35: 0 peers re-dials seed (was ignored)
+    elseif ($script:tipStale) { $missing = 'node' }  # v43: stale tip force-reconnects seed (was 'All running')
     elseif (-not $st.faucetOn) { $missing = 'faucet' }
     elseif (-not $st.gatewayOn -or -not $st.gatewayClaim) { $missing = 'gateway' }
     elseif (-not $st.tunnelUrl -and (-not $st.tunnelStarting -or $tunnelStale)) { $missing = 'tunnel' }
     elseif (-not $minerOn) { $missing = 'miner' }  # v25: link before miner
     if ($missing -and (Get-Date) -ge $script:healNextAt) {
-      if ($script:healAttempts -ge 5) {
+      if ($script:healAttempts -ge 5 -and $missing -ne 'node') {
         $script:healGaveUp = $true
         $statusLine.Text = "Could not fix the $missing after 5 tries - see Plugins log, then press START to retry."
         AppLog "Self-heal gave up on $missing after 5 tries (backoff-capped, nothing stacked). Press START to retry manually."
       } else {
+        # v44: node/seed sync NEVER gives up (v43 stopped after 3 seed
+        # tries + 5 heals and sat stale). Persistent retry, backoff
+        # 30/60/120/240 then 300s cap, one repair at a time.
         $script:healAttempts++
-        $backoff = @(30, 60, 120, 240, 240)[$script:healAttempts - 1]
+        $backoff = if ($script:healAttempts -le 5) { @(30, 60, 120, 240, 240)[$script:healAttempts - 1] } else { 300 }
         $script:healNextAt = (Get-Date).AddSeconds($backoff)
-        $statusLine.Text = "Fixing the $missing automatically (try $($script:healAttempts) of 5)..."
-        AppLog "Self-heal: repairing $missing only (try $($script:healAttempts)/5, next try in ${backoff}s if needed)."
+        $statusLine.Text = "Fixing the $missing automatically (try $($script:healAttempts)$(if ($missing -eq 'node') { ', seed retry never gives up' } else { ' of 5' }))..."
+        AppLog "Self-heal: repairing $missing only (try $($script:healAttempts), next try in ${backoff}s if needed)."
         [void](Run-Backend 'start-all.ps1' (Get-StartArgs $missing) "Repairing $missing..." 'heal')
       }
     } elseif ($missing) {
       $wait = [Math]::Max(1, [Math]::Ceiling(($script:healNextAt - (Get-Date)).TotalSeconds))
-      $statusLine.Text = "Degraded: $missing is down - auto-repair retries in ${wait}s (try $($script:healAttempts) of 5 done)."
+      $statusLine.Text = "Degraded: $missing is down - auto-repair retries in ${wait}s (try $($script:healAttempts) done$(if ($missing -eq 'node') { ', persistent' }))."
     } elseif ($st.tunnelStarting) {
       $statusLine.Text = "Public link is starting (${tunnelStartSecs}s - download/network) - dashboard shows it when it appears."
     }

@@ -39,7 +39,10 @@
  * transfers the domain. Records are the ones inscribed in the
  * canonical claim and do not change on transfer.
  *
- * Records (optional, JSON form only): {kat, url, text}. Each
+ * Records (optional, JSON form only): {kat, url, text, site}.
+ * site is a single-file website {contentType, data} where
+ * contentType is text/html or image/svg+xml and data is the
+ * file text (whole claim payload capped 65,000 bytes). Each
  * field is validated independently and an invalid field is
  * dropped, never served: `kat` must be a checksum-valid tkat1p
  * (bech32m, witness v1, 32-byte program) testnet address, `url`
@@ -51,7 +54,9 @@
 export const KAT_DOMAIN_SUFFIX = '.kat';
 export const KAT_DOMAIN_MIN_LABEL = 3;
 export const KAT_DOMAIN_MAX_LABEL = 32;
-export const KAT_DOMAIN_MAX_CLAIM_BYTES = 8192;
+export const KAT_DOMAIN_MAX_CLAIM_BYTES = 65000;
+export const KAT_DOMAIN_SITE_MAX_BYTES = 65000;
+export const KAT_DOMAIN_SITE_TYPES = ['text/html', 'image/svg+xml'];
 export const KAT_DOMAIN_LIST_CAP = 100;
 export const KAT_DOMAIN_DUPLICATES_CAP = 100;
 
@@ -164,6 +169,23 @@ export function validateKatDomainRecords(records) {
       }
     } catch { /* not a URL: dropped */ }
   }
+  if (records.site && typeof records.site === 'object'
+      && !Array.isArray(records.site)
+      && Object.keys(records.site).every(
+        (k) => ['contentType', 'data', 'version'].includes(k))
+      && (records.site.version === undefined
+        || (Number.isInteger(records.site.version)
+          && records.site.version >= 1
+          && records.site.version <= 1000000))
+      && KAT_DOMAIN_SITE_TYPES.includes(records.site.contentType)
+      && typeof records.site.data === 'string'
+      && records.site.data.length > 0
+      && new TextEncoder().encode(records.site.data).length
+        <= KAT_DOMAIN_SITE_MAX_BYTES) {
+    out.site = { contentType: records.site.contentType,
+      data: records.site.data,
+      version: records.site.version ?? 1 };
+  }
   if (typeof records.text === 'string'
       && records.text.length >= 1
       && records.text.length <= RECORD_TEXT_MAX
@@ -220,15 +242,20 @@ export function parseKatDomainClaim(contentType, content) {
   let j;
   try { j = JSON.parse(text); } catch { return null; }
   if (!j || typeof j !== 'object' || Array.isArray(j)) return null;
-  if (j.p !== 'kat-domain' || j.op !== 'claim') return null;
+  if (j.p !== 'kat-domain'
+      || !['claim', 'site'].includes(j.op)) return null;
   for (const key of Object.keys(j)) {
     if (!['p', 'op', 'name', 'records'].includes(key)) return null;
   }
   const v = validateKatDomainName(j.name);
   if (!v.claimable) return null;
+  const records = validateKatDomainRecords(j.records);
+  // A site update must carry a valid site record, nothing else
+  // counts; it never claims the name by itself.
+  if (j.op === 'site' && !records.site) return null;
   return {
-    name: v.name, label: v.label,
-    records: validateKatDomainRecords(j.records), format: 'json',
+    name: v.name, label: v.label, op: j.op,
+    records, format: 'json',
   };
 }
 
@@ -269,8 +296,8 @@ export function buildKatDomainRegistry(inscriptions, opts = {}) {
   });
   const registry = new Map();
   for (const insc of sorted) {
-    // Cheap pre-filter before any decode/parse: only small
-    // text/JSON bodies can be claims.
+    // Cheap pre-filter before any decode/parse: only text/JSON
+    // bodies up to the 65,000-byte claim cap can be claims.
     const base = contentTypeBase(insc.contentType);
     if (base !== 'text/plain' && base !== 'application/json') continue;
     if (!insc.content
@@ -285,6 +312,13 @@ export function buildKatDomainRegistry(inscriptions, opts = {}) {
       if (cacheKey) cache.set(cacheKey, claim);
     }
     if (!claim) continue;
+    if (claim.op === 'site') {
+      // Park updates; authorization (creator == current canonical
+      // owner) is judged after the full pass, since ownership is
+      // read live from the canonical inscription record.
+      (registry._siteUpdates ??= []).push({ inscription: insc, claim });
+      continue;
+    }
     const entry = registry.get(claim.name);
     if (!entry) {
       registry.set(claim.name, {
@@ -295,9 +329,62 @@ export function buildKatDomainRegistry(inscriptions, opts = {}) {
       entry.duplicates.push({ inscription: insc, claim });
     }
   }
+  for (const upd of registry._siteUpdates ?? []) {
+    const entry = registry.get(upd.claim.name);
+    if (!entry) continue;
+    const owner = entry.canonical.inscription.owner;
+    if (!owner || upd.inscription.creator !== owner) continue;
+    (entry.siteUpdates ??= []).push(upd);
+  }
+  delete registry._siteUpdates;
   return registry;
 }
 
+/* Site versions: claim site is v-base; owner-authorized site
+ * updates (creator == current canonical owner) supersede by
+ * highest version, then highest inscription number. Old
+ * versions stay in history forever (on-chain permanent). */
+function siteVersionsOf(entry) {
+  const versions = [];
+  const base = entry.canonical.claim.records.site;
+  if (base) versions.push({ site: base,
+    inscription: entry.canonical.inscription });
+  for (const upd of entry.siteUpdates ?? []) {
+    versions.push({ site: upd.claim.records.site,
+      inscription: upd.inscription });
+  }
+  return versions.sort((a, b) =>
+    ((a.site.version ?? 1) - (b.site.version ?? 1))
+    || ((inscriptionNumberOf(a.inscription) ?? 0)
+      - (inscriptionNumberOf(b.inscription) ?? 0)));
+}
+function latestSiteRecords(entry) {
+  const records = { ...entry.canonical.claim.records };
+  const versions = siteVersionsOf(entry);
+  if (versions.length) {
+    records.site = versions[versions.length - 1].site;
+  }
+  return records;
+}
+function siteHistoryOf(entry) {
+  return siteVersionsOf(entry).map(({ site, inscription }) => ({
+    version: site.version ?? 1,
+    contentType: site.contentType,
+    bytes: new TextEncoder().encode(site.data).length,
+    inscriptionId: inscription.id,
+    number: inscriptionNumberOf(inscription),
+    height: inscription.height ?? null,
+  }));
+}
+function viewRecords(records, withSiteData) {
+  const out = { ...records };
+  if (out.site && !withSiteData) {
+    out.site = { contentType: out.site.contentType, hasSite: true,
+      version: out.site.version ?? 1,
+      bytes: new TextEncoder().encode(out.site.data).length };
+  }
+  return out;
+}
 function duplicateView({ inscription: insc }) {
   const number = inscriptionNumberOf(insc);
   return {
@@ -338,7 +425,12 @@ export function katDomainEntryView(entry, opts = {}) {
     creator: insc.creator ?? null,
     burned, lostToFee, unbound,
     // Records resolve only while a live owner holds the domain.
-    records: owner ? { ...entry.canonical.claim.records } : {},
+    // Site data is heavy: list/address views carry a summary
+    // {contentType, bytes, hasSite}; single-domain resolve
+    // passes opts.withSiteData for the full single-file site.
+    records: owner ? viewRecords(
+      latestSiteRecords(entry), opts.withSiteData) : {},
+    siteHistory: owner ? siteHistoryOf(entry) : [],
     duplicateCount: entry.duplicates.length,
   };
   if (opts.withDuplicates) {
@@ -364,7 +456,7 @@ export function resolveKatDomain(registry, input, opts = {}) {
       owner: null, inscriptionId: null, number: null,
       inscriptionNumber: null, height: null, confirmations: null,
       creator: null, burned: false, lostToFee: false,
-      unbound: false, records: {}, duplicateCount: 0,
+      unbound: false, records: {}, siteHistory: [], duplicateCount: 0,
       ...(opts.withDuplicates
         ? { duplicates: [], duplicatesTruncated: false } : {}),
     };
@@ -377,7 +469,7 @@ export function resolveKatDomain(registry, input, opts = {}) {
     owner: null, inscriptionId: null, number: null,
     inscriptionNumber: null, height: null, confirmations: null,
     creator: null, burned: false, lostToFee: false, unbound: false,
-    records: {}, duplicateCount: 0,
+    records: {}, siteHistory: [], duplicateCount: 0,
     ...(opts.withDuplicates
       ? { duplicates: [], duplicatesTruncated: false } : {}),
   };
