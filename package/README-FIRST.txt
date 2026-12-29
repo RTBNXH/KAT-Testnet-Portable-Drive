@@ -9,6 +9,15 @@ WHAT CHANGED IN v46 (2026-12-29 miner seed + katd rebuild)
 - katd.exe/kat-cli.exe rebuilt Windows x86-64 from canonical source
   genesisfix 10234e1 + GBT longpoll. See RELEASE-NOTES-v46.txt.
 
+UNRELEASED (source only, 2026-12-29): Assets tab - receive/watch
+cards for KAT (full KAT + Katoshi; 1 KAT = 100,000,000 Katoshi,
+spelled K-A-T-O-S-H-I; fee display Katoshi/vB, never KAT/vB),
+KATRUNES (singular KatRune, display only), Katordinals, KATLAS,
+characters, domains .kat/.kom/.rom/.8ie, protected-UTXO warning.
+Send asset selector is fail-closed: Portable PSBT signing unproven,
+review blocks, nothing signed/broadcast. No binaries changed; v41
+untouched; SHA256SUMS.txt regenerates with the next zip build.
+
 WHAT CHANGED IN v45 (2026-12-25 domain site parser)
 - Bundled gateway re-synced to current source: .kat domain site
   parser (siteHistory, owner-authorized single-file websites
@@ -519,7 +528,8 @@ WHAT CHANGED IN v33 (2026-12-18, etch fee re-locked; v32 superseded)
   fee in the v29/v30 notes above). Inscribe is unchanged:
   0.05 KAT/KB + network fee. The gateway reports this as
   /status forgeFeeModel "inscribe 0.05 KAT/KB + network sat/vB;
-  etch 0.001 KAT flat + network".
+  etch 0.001 KAT flat + network". (Historical v33 wording;
+  current display is Katoshi/vB + forge a KatRune (etch).)
 - Everything else is v32 unchanged: miner LAST, 1-thread default
   (one-click cap 2), below-normal priority; node RPC + faucet on
   127.0.0.1 only, never tunneled; faucet claim exact portal
