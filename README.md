@@ -1,5 +1,8 @@
 # KAT TESTNET — Portable Drive Edition (v46 current; v41 LOCKED reference)
 
+> **Status — 2026-12-29:** KAT testnet is live; check current height/peers at https://gateway.8ie8ieengine.xyz/api/status and explore at https://8ie8ieengine.xyz. Testnet KAT has no value. KAT mainnet is NOT live and remains NO-GO until independent review. CPU-only RandomX; AuxPoW inert; 12.375 KAT/block; 150-second target. Build functional technology that lasts.
+
+
 **Run your own KAT testnet full node from an external hard drive, thumb drive,
 flash drive, or USB drive.** It also works straight from a regular desktop —
 the drive is the point, not a requirement.
