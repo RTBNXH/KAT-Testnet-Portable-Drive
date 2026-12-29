@@ -1,0 +1,31 @@
+# KAT testnet bootstrap seed config example (KAT-2026-028/056).
+# Testnet only, coins NO VALUE. This is a reference example — the
+# shipped package/node/kat.conf changes only in a packaged release
+# with Windows hardware proof (v46/v47 gate), never by docs PR.
+chain=test
+server=1
+listen=1
+# DNS seed stub: seed.8ie8ieengine.xyz is NOT live. Keep dnsseed=0 in
+# new configs until Ivan creates it over >=2 public P2P seeds in
+# distinct failure domains with a fresh crawler. (Shipped Portable
+# kat.conf has dnsseed=1 for the node's built-in vSeeds hostname;
+# Phase 2 part 1: DNS failure tolerated but vSeeds cleared — flipping
+# the shipped value needs a Windows HV test, not a docs change.)
+dnsseed=0
+fixedseeds=0
+discover=0
+upnp=0
+maxconnections=32
+[test]
+bind=0.0.0.0:19333
+port=19333
+rpcbind=127.0.0.1
+rpcallowip=127.0.0.1
+rpcport=19332
+# ONE public P2P seed exists (AWS anchor; name + IP = same box).
+addnode=testnet-seed.8ie8ieengine.xyz:19333
+addnode=3.143.3.104:19333
+# gateway2/3.8ie8ieengine.xyz = HTTP witnesses, NOT P2P seeds.
+# LAN-only RAKs (Ivan's LAN only):
+# addnode=192.168.1.160:19333
+# addnode=192.168.1.223:19333
