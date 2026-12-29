@@ -80,8 +80,11 @@ Get-FileHash .\KAT-TESTNET-APP-v41.zip -Algorithm SHA256
   KATLAS, characters, and domains (.kat indexed; .kom/.rom/.8ie
   labelled pending), plus a protected-UTXO warning. The send asset
   selector (KAT / KatRunes / Katordinals / KATLAS / character /
+  Rare KATs (rare Katoshi, unit Katoshi) /
   domain) is **fail-closed**: Portable PSBT signing is unproven, so
   review blocks with a plain label and nothing is signed/broadcast.
+  Rare Satoshis display as **Rare KATs** (unit **Katoshi**);
+  display only, existing API routes/field names and aliases kept.
   Text/UI/scripts only — no binaries changed, v41 untouched.
   `package/SHA256SUMS.txt` must be regenerated when the next zip is
   built (it still describes the shipped v46 zip); do not hand-edit

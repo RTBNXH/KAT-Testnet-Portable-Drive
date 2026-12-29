@@ -13,7 +13,9 @@ UNRELEASED (source only, 2026-12-29): Assets tab - receive/watch
 cards for KAT (full KAT + Katoshi; 1 KAT = 100,000,000 Katoshi,
 spelled K-A-T-O-S-H-I; fee display Katoshi/vB, never KAT/vB),
 KATRUNES (singular KatRune, display only), Katordinals, KATLAS,
-characters, domains .kat/.kom/.rom/.8ie, protected-UTXO warning.
+characters, Rare KATs (rare Katoshi, unit Katoshi; display
+only, API aliases kept), domains .kat/.kom/.rom/.8ie,
+protected-UTXO warning.
 Send asset selector is fail-closed: Portable PSBT signing unproven,
 review blocks, nothing signed/broadcast. No binaries changed; v41
 untouched; SHA256SUMS.txt regenerates with the next zip build.

@@ -520,6 +520,7 @@ foreach ($def in @(
   @('katlas',    'KATLAS',                 'Plots are Katordinals; gateway plot index pending.'),
   @('chars',     'Characters',             'Character Katordinals; gateway index pending.'),
   @('domains',   'Domains .kat/.kom/.rom/.8ie', '.kat indexed here; .kom/.rom/.8ie pending.'),
+  @('rare',      'Rare KATs',              'Rare Katoshi (unit: Katoshi). Gateway rare index pending.'),
   @('protected', 'PROTECTED UTXOS',        'Never spend these as plain KAT.')
 )) {
   $card = New-Card 0 0 338 122
@@ -548,7 +549,7 @@ $sendAssetBox.Location = New-Object System.Drawing.Point(84,80)
 $sendAssetBox.Size = New-Object System.Drawing.Size(230,28)
 $sendAssetBox.DropDownStyle = 'DropDownList'
 $sendAssetBox.Font = $font
-[void]$sendAssetBox.Items.AddRange(@('KAT','KatRunes (KATRUNES)','Katordinals','KATLAS plot','Character','Domain (.kat)','Domain (.kom)','Domain (.rom)','Domain (.8ie)'))
+[void]$sendAssetBox.Items.AddRange(@('KAT','KatRunes (KATRUNES)','Katordinals','KATLAS plot','Character','Rare KATs (rare Katoshi)','Domain (.kat)','Domain (.kom)','Domain (.rom)','Domain (.8ie)'))
 $sendAssetBox.SelectedIndex = 0
 $sendCard.Controls.Add($sendAssetBox)
 $sendCard.Controls.Add((New-Label 'To (tkat1):' 330 82 80 22 $font $ink))
@@ -578,6 +579,7 @@ $script:sendHints = @{
   'Katordinals' = 'Katordinal send moves its protected UTXO whole. Item = inscription number or id. It must never be spent as plain KAT or lost to fee.'
   'KATLAS plot' = 'KATLAS plot send moves the plot Katordinal UTXO whole. Item = plot number. Protected: never plain KAT, never lost to fee.'
   'Character' = 'Character send moves the character Katordinal UTXO whole. Item = inscription number or id. Protected: never plain KAT.'
+  'Rare KATs (rare Katoshi)' = 'Rare KATs send moves the rare-Katoshi UTXO whole (unit: Katoshi). Item = UTXO / Katoshi position. Protected: never plain KAT, never lost to fee. Verify rarity in the portal first - gateway index pending.'
   'Domain (.kat)' = '.kat domain send transfers the canonical domain inscription UTXO. Item = name.kat. Protected: never plain KAT.'
   'Domain (.kom)' = '.kom domain send transfers its domain inscription UTXO. Item = name.kom. Gateway index pending - verify ownership in the portal first.'
   'Domain (.rom)' = '.rom domain send transfers its domain inscription UTXO. Item = name.rom. Gateway index pending - verify ownership in the portal first.'
@@ -676,6 +678,8 @@ $assetRefreshBtn.Add_Click({
     $assetCards['domains'].Value.Text = 'Unavailable'
     $assetCards['domains'].Detail.Text = 'Domain endpoint did not answer - not shown as zero.'
   }
+  $assetCards['rare'].Value.Text = 'Not indexed yet'
+  $assetCards['rare'].Detail.Text = 'Rare KATs are rare Katoshi (unit: Katoshi). This gateway has no rare-Katoshi index yet, so they are not shown as zero. Treat any rare-Katoshi UTXO as protected - never plain KAT, never lost to fee.'
   $assetSource.Text = "Loaded from $usedBase (indexer height $($view.indexerHeight)). Receive/watch only - no keys used."
   AppLog "Assets refreshed for $addr from $usedBase (protected UTXOs: $prot)."
 })
