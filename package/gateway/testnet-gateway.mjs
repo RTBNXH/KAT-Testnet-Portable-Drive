@@ -2291,7 +2291,7 @@ export function createGateway(cfg, deps = {}) {
           indexerUpdatedAt: indexer.updatedAt,
           feeRateSatPerVb,
           forgeFeeRecipient: cfg.forgeFeeRecipient || null,
-          forgeFeeModel: 'inscribe 0.05 KAT/KB + network sat/vB; etch 0.001 KAT flat + network',
+          forgeFeeModel: 'inscribe 0.05 KAT/KB + network Katoshi/vB; etch 0.001 KAT flat + network',
           readOnly: cfg.broadcastEnabled === false,
           txBroadcast: cfg.broadcastEnabled !== false,
           faucetClaim: cfg.faucetEnabled !== false,

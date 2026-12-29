@@ -628,7 +628,7 @@ function New-NumberedButton($num, [string]$label, $x, $y, $w, $h, $f) {
 }
 
 $plug = $pages['Plugins']
-$svcCard = New-Card 24 8 1052 110
+$svcCard = New-Card 24 8 1052 196
 $plug.Controls.Add($svcCard)
 $svcCard.Controls.Add((New-Label 'Services' 22 14 200 24 $fontH $ink))
 $dots = @{}; $svcLabels = @{}
@@ -645,8 +645,10 @@ foreach ($d in $svcDefs) {
   $sx += ($w + 30)
 }
 $svcCard.Controls.Add((New-Label 'RPC + faucet: 127.0.0.1 only. Tunnel exposes ONLY the gateway.' 22 80 900 20 $fontSm $muted))
+$gwListLabel = New-Label 'Gateways (testnet only): checking gateway1/2/3...' 22 104 1010 84 $fontSm $muted
+$svcCard.Controls.Add($gwListLabel)
 
-$advCard = New-Card 24 132 1052 250
+$advCard = New-Card 24 218 1052 250
 $plug.Controls.Add($advCard)
 $advCard.Controls.Add((New-Label 'Numbered tools 1-9 - ready now, same backend as START/STOP (no separate windows)' 22 14 900 24 $fontH $ink))
 $ax = 22; $ay = 52; $col = 0
@@ -678,8 +680,8 @@ $advCard.Controls.Add($dataBtn)
 $advCard.Controls.Add((New-Label 'Ports: P2P 19333 - RPC 127.0.0.1:19332 (never public)' 526 200 500 20 $fontSm $muted))
 
 $logBox = New-Object System.Windows.Forms.TextBox
-$logBox.Location = New-Object System.Drawing.Point(24,398)
-$logBox.Size = New-Object System.Drawing.Size(1052,180)
+$logBox.Location = New-Object System.Drawing.Point(24,482)
+$logBox.Size = New-Object System.Drawing.Size(1052,96)
 $logBox.Multiline = $true; $logBox.ReadOnly = $true
 $logBox.ScrollBars = 'Vertical'
 $logBox.Font = $fontMono; $logBox.BackColor = [System.Drawing.Color]::White; $logBox.ForeColor = $muted
@@ -1481,6 +1483,8 @@ $script:poller = [powershell]::Create()
   $tick = 0; $lastHeight = -1; $faucetPort = 0; $gwPort = 0
   $rootDir0 = Split-Path (Split-Path $legacyUrlFile -Parent) -Parent  # package root (miner log), not datadir
   $minerLog = Join-Path $rootDir0 'logs\miner.log'
+  $gwListFile = Join-Path $rootDir0 'app\gateway-list.ps1'
+  if (Test-Path $gwListFile) { try { . $gwListFile } catch {} }
   $cpuCounter = $null
   try {
     $cpuCounter = New-Object System.Diagnostics.PerformanceCounter('Processor', '% Processor Time', '_Total')
@@ -1584,6 +1588,15 @@ $script:poller = [powershell]::Create()
         }
         $state.gatewayOn = ($gwPort -gt 0); $state.gatewayPort = $gwPort
         $state.gatewayClaim = ($gwPort -gt 0 -and (Probe "http://127.0.0.1:$gwPort/health" '"faucetClaim"\s*:\s*true'))
+      }
+      if (($tick -eq 1 -or $tick % 15 -eq 0) -and (Get-Command Get-KatGatewayListText -ErrorAction SilentlyContinue)) {
+        # Gateway list cross-check (gateway1/2/3), display only:
+        # never changes seed, local gateway, mining or broadcast.
+        try {
+          $gwList = Get-KatGatewayListText
+          $state.gatewayListText = [string]$gwList.Text
+          $state.gatewayListWarn = ($gwList.State -ne 'agree')
+        } catch {}
       }
       if ($tick % 6 -eq 0) {
         # Is a tunnel start already in flight? Then heal must wait, not stack.
@@ -1790,6 +1803,10 @@ $timer.Add_Tick({
   $bench['found'].Text = if ($minerOn -and $null -ne $st.minerFound) { "$($st.minerFound)" } else { '-' }
   $dots['faucet'].ForeColor = if ($st.faucetOn) { $green } else { $muted }
   $dots['gateway'].ForeColor = if ($st.gatewayOn) { $green } else { $muted }
+  if ($st.gatewayListText -and $gwListLabel.Text -ne [string]$st.gatewayListText) {
+    $gwListLabel.Text = [string]$st.gatewayListText
+    $gwListLabel.ForeColor = if ($st.gatewayListWarn) { $red } else { $muted }
+  }
   if ($st.tunnelUrl) {
     $urlBox.Text = [string]$st.tunnelUrl; $dots['tunnel'].ForeColor = $green
     if ($script:copiedUrl -ne [string]$st.tunnelUrl) {
