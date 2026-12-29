@@ -544,3 +544,9 @@ WHAT CHANGED IN v34 (2026-12-18, vSeeds + premine fix; v33 superseded)
 - Exact step: STOP/Pause old app, close it, unzip v34 in a NEW
   folder, KAT-APP.bat, press Play ONCE, screenshot Peers + height.
   Chain/wallets in %USERPROFILE%\.kat-testnet carry over.
+
+UPDATE NOTICES (KAT-2026-071): update\check-update.ps1 is notice-only.
+It never auto-downloads or installs. Unconfigured/offline = silent.
+Verify SHA-256 + Ed25519 signature (Pi/desktop kat_update.py, pinned key)
+before unzipping any new package into a NEW folder; keep this folder as
+rollback. See docs\UPDATE-MANIFEST-SPEC.md in the repo.
