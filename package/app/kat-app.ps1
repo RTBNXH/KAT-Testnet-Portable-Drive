@@ -254,7 +254,7 @@ $logo.Add_Paint({
 })
 $form.Controls.Add($logo)
 $form.Controls.Add((New-Label 'KAT Node' 94 10 180 34 $fontTitle $ink))
-$runLabel = New-Label (([char]0x25CF) + ' Stopped') 262 20 170 22 $fontH $muted
+$runLabel = New-Label (([char]0x25CF) + ' Stopped') 262 12 610 42 $fontH $muted  # KAT-2026-068: wide enough for stale/lag warnings, wraps
 $form.Controls.Add($runLabel)
 $form.Controls.Add((New-Label 'Killah Audio Tools - Testnet v46 - coins have NO value - mainnet untouched' 94 46 560 20 $fontSm $muted))
 $connectBtn = New-Button '+ WALLET / PORTAL' 884 18 128 38 $indigo ([System.Drawing.Color]::White) $fontH
@@ -296,7 +296,9 @@ foreach ($name in $tabNames) {
   $form.Controls.Add($pg)
   $pages[$name] = $pg
 }
+$script:currentPage = 'Dashboard'
 function Show-Page([string]$name) {
+  $script:currentPage = $name
   foreach ($n in $tabNames) {
     $pages[$n].Visible = ($n -eq $name)
     $tabBtns[$n].ForeColor = if ($n -eq $name) { $orange } else { $muted }
@@ -304,8 +306,8 @@ function Show-Page([string]$name) {
   $pages[$name].BringToFront()
   foreach ($n in $tabNames) { $tabBtns[$n].BringToFront() }
   $tabMark.BringToFront()
-  $tabMark.Location = New-Object System.Drawing.Point($tabBtns[$name].Location.X, 118)
-  $tabMark.Size = New-Object System.Drawing.Size($tabBtns[$name].Width, 3)
+  $tabMark.Location = New-Object System.Drawing.Point($tabBtns[$name].Location.X, $tabMark.Location.Y)
+  $tabMark.Size = New-Object System.Drawing.Size([int]($tabBtns[$name].Width * 104 / 130), $tabMark.Height)
 }
 foreach ($name in $tabNames) {
   # v20 FIX: do NOT use GetNewClosure() here - a closure runs in a new
@@ -427,14 +429,18 @@ $mineCard.Controls.Add($destLine)
 $netCard = New-Card 378 354 698 234
 $dash.Controls.Add($netCard)
 $netCard.Controls.Add((New-Label 'Network' 22 16 200 24 $fontH $ink))
-$stat['connections'] = New-Stat $netCard 'CONNECTIONS' 22 48 160
-$stat['mempool']     = New-Stat $netCard 'MEMPOOL' 192 48 160
-$stat['hashrate']    = New-Stat $netCard 'MINER HASHRATE (MEASURED)' 362 48 170
+$stat['connections'] = New-Stat $netCard 'CONNECTIONS' 22 48 120
+$stat['mempool']     = New-Stat $netCard 'MEMPOOL (LOCAL RPC)' 152 48 200
+$stat['hashrate']    = New-Stat $netCard 'MINER HASHRATE' 362 48 170
 $stat['netsize']     = New-Stat $netCard 'CHAIN SIZE' 542 48 140
+# KAT-2026-066: one honest detail line - mempool source/freshness/tx
+# list + gateway cross-check, connections in/out, miner source/age.
+$netDetail = New-Label 'Mempool/connections/miner detail appears after START (local RPC, refreshed every few seconds).' 22 102 654 82 $fontSm $muted
+$netCard.Controls.Add($netDetail)
 $script:samples = New-Object System.Collections.ArrayList
 $chart = New-Object System.Windows.Forms.Panel
-$chart.Location = New-Object System.Drawing.Point(22,118)
-$chart.Size = New-Object System.Drawing.Size(654,92)
+$chart.Location = New-Object System.Drawing.Point(22,188)
+$chart.Size = New-Object System.Drawing.Size(654,36)
 $chart.BackColor = [System.Drawing.Color]::White
 $chart.Add_Paint({
   param($s,$e)
@@ -1429,6 +1435,27 @@ $benchBtn.Add_Click({ $script:renderedVersion = -1; AppLog 'Benchmark recalculat
 # to 20 sequential HTTP probes (900ms timeouts). Now one background runspace
 # talks HTTP JSON-RPC (cookie auth, loopback) and writes a shared state bag;
 # the UI timer only renders cached values.
+# KAT-2026-068: responsive layout math (fail-soft: missing file keeps
+# the old fixed layout instead of killing the app).
+$script:layoutHelpers = $false; $script:layoutScale = 1.0
+try { . (Join-Path $PSScriptRoot 'layout-status.ps1'); $script:layoutHelpers = $true } catch {}
+function Set-StatText($label, [string]$text) {
+  # Full text always (e.g. "13,946.625 KAT"); shrink font to fit the
+  # (scaled) box instead of clipping the unit. Base 20pt design.
+  $label.Text = $text
+  $base = 20.0 * $script:layoutScale
+  $size = $base
+  if ($script:layoutHelpers) {
+    $size = (Get-KatFitFontSize $text ($label.Width / $script:layoutScale) 20.0) * $script:layoutScale
+  }
+  try {
+    while ($size -gt 10 -and
+        [System.Windows.Forms.TextRenderer]::MeasureText($text, (New-Object System.Drawing.Font('Segoe UI', $size, [System.Drawing.FontStyle]::Bold))).Width -gt $label.Width) {
+      $size -= 0.5
+    }
+  } catch {}
+  $label.Font = New-Object System.Drawing.Font('Segoe UI', $size, [System.Drawing.FontStyle]::Bold)
+}
 function Format-Hash([double]$h) {
   if ($h -ge 1000000) { return ('{0:N2} MH/s' -f ($h / 1000000)) }
   if ($h -ge 1000) { return ('{0:N2} KH/s' -f ($h / 1000)) }
@@ -1480,6 +1507,13 @@ $script:poller = [powershell]::Create()
   }
   $tick = 0; $lastHeight = -1; $faucetPort = 0; $gwPort = 0
   $rootDir0 = Split-Path (Split-Path $legacyUrlFile -Parent) -Parent  # package root (miner log), not datadir
+  # KAT-2026-066 display helpers (mempool/connections/miner source).
+  # Missing file (old folder overlay) must not kill the poller: the
+  # dashboard then says unknown instead of a frozen 0.0 KB / 0.0 H/s.
+  $mempoolHelpers = $false; $peerHelpers = $false
+  try { . (Join-Path $rootDir0 'app\mempool-status.ps1'); $mempoolHelpers = $true } catch {}
+  try { . (Join-Path $rootDir0 'app\peer-status.ps1'); $peerHelpers = $true } catch {}
+  $lastMempoolView = $null; $gwMempoolCount = $null; $gwMempoolHeight = $null; $gwMempoolAtSec = $null
   $minerLog = Join-Path $rootDir0 'logs\miner.log'
   $cpuCounter = $null
   try {
@@ -1511,7 +1545,11 @@ $script:poller = [powershell]::Create()
             }
           }
         } catch {}
-      } elseif (-not $state.minerOn) {
+      } elseif ($state.minerOn) {
+        # Miner process up but no log file: rate is unknown/measuring,
+        # never the last (possibly 0.0) value frozen forever.
+        $state.minerHashps = $null; $state.minerLogAgeSec = $null
+      } else {
         $state.minerHashps = $null; $state.minerHashes = $null
         $state.minerFound = $null; $state.minerMode = $null
         $state.minerThreads = $null; $state.expectedHashes = $null
@@ -1533,10 +1571,65 @@ $script:poller = [powershell]::Create()
         $state.ibd = [bool]$info.initialblockdownload
         $state.sizeOnDisk = [double]$info.size_on_disk
         $state.difficulty = [double]$info.difficulty
+        # KAT-2026-066: connections = getconnectioncount cross-checked
+        # with getpeerinfo inbound/outbound; mempool = count + KB + tx
+        # list from getmempoolinfo + getrawmempool(verbose), refreshed
+        # every poll (~4s). Failures keep last-known labeled stale, or
+        # unknown - never a bare 0. Gateway count is a labeled remote
+        # cross-check (~60s), never a replacement for the local count.
+        $nowSec = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
         $pc = Rpc 'getconnectioncount' @() $null
+        $peerInfo = Rpc 'getpeerinfo' @() $null
         if ($null -ne $pc) { $state.peers = [int]$pc }
+        elseif ($null -ne $peerInfo) { $state.peers = @($peerInfo).Count }
+        if ($mempoolHelpers) {
+          $state.peerDetail = Format-KatPeerDetail (ConvertTo-KatPeerView $pc $peerInfo)
+        }
         $mp = Rpc 'getmempoolinfo' @() $null
-        if ($mp) { $state.mempoolBytes = [double]$mp.bytes }
+        if ($mp) {
+          $state.mempoolBytes = [double]$mp.bytes
+          $rawMp = $null
+          if ([long]$mp.size -gt 0 -and [long]$mp.size -le 1000) {
+            $rawMp = Rpc 'getrawmempool' @($true) $null
+          } elseif ([long]$mp.size -eq 0) { $rawMp = [pscustomobject]@{} }
+          if ($mempoolHelpers) {
+            $lastMempoolView = ConvertTo-KatMempoolView $mp $rawMp $nowSec
+          }
+        }
+        if ($tick % 15 -eq 1) {
+          try {
+            $gw = Invoke-RestMethod -Uri 'https://gateway.8ie8ieengine.xyz/status' -TimeoutSec 3
+            if ($null -ne $gw.mempoolTx) {
+              $gwMempoolCount = [long]$gw.mempoolTx; $gwMempoolHeight = [long]$gw.height
+              $gwMempoolAtSec = $nowSec
+            }
+          } catch { $gwMempoolCount = $null; $gwMempoolHeight = $null; $gwMempoolAtSec = $null }
+        }
+        if ($mempoolHelpers) {
+          $gwAge = if ($null -ne $gwMempoolAtSec) { $nowSec - $gwMempoolAtSec } else { $null }
+          $state.mempoolStat = Format-KatMempoolStat $lastMempoolView $nowSec
+          $state.mempoolDetail = Format-KatMempoolDetail $lastMempoolView $nowSec $gwMempoolCount $gwMempoolHeight $gwAge
+          $minerFmt = Format-KatMinerHashrate ([bool]$state.minerOn) $state.minerHashps $state.minerLogAgeSec
+          $state.minerHashText = $minerFmt.Text; $state.minerHashSource = $minerFmt.Source
+        } else {
+          $state.mempoolStat = 'unknown'
+          $state.mempoolDetail = 'Mempool detail unavailable - app\mempool-status.ps1 missing from this folder (reinstall/update the package); local count is not shown as 0'
+          $state.peerDetail = $null; $state.minerHashText = $null; $state.minerHashSource = $null
+        }
+        if ($peerHelpers) {
+          # KAT-2026-067/068: peer list (in/out), discovery verification
+          # labels, height lag vs gateway (stale-sync warning).
+          $peerView = ConvertTo-KatPeerListView $peerInfo
+          $state.peerList = Format-KatPeerList $peerView
+          $state.discoveryLabel = Format-KatDiscoveryLabel $peerView
+          $gwAge2 = if ($null -ne $gwMempoolAtSec) { $nowSec - $gwMempoolAtSec } else { $null }
+          $lagFmt = Format-KatHeightLag $state.height $gwMempoolHeight $gwAge2
+          $state.heightLag = $lagFmt.Lag; $state.heightLagLevel = $lagFmt.Level
+          $state.heightLagText = $lagFmt.Text
+        } else {
+          $state.peerList = $null; $state.discoveryLabel = $null
+          $state.heightLag = $null; $state.heightLagLevel = $null; $state.heightLagText = $null
+        }
         $hr = Rpc 'getnetworkhashps' @() $null
         if ($null -ne $hr) { $state.hashps = [double]$hr }
         if ($tick % 3 -eq 1) {
@@ -1570,6 +1663,9 @@ $script:poller = [powershell]::Create()
       } else {
         $state.nodeUp = $false; $script:auth = $null
         $state.peers = $null; $state.hashps = $null; $state.trusted = $null; $state.immature = $null
+        $lastMempoolView = $null
+        $state.mempoolStat = $null; $state.mempoolDetail = $null; $state.peerDetail = $null
+        $state.peerList = $null; $state.discoveryLabel = $null; $state.heightLagText = $null; $state.heightLagLevel = $null
       }
       if ($tick % 2 -eq 0) {
         # probe remembered port first; full scan only when it fails (300ms cap)
@@ -1811,7 +1907,7 @@ $timer.Add_Tick({
     $dots['node'].ForeColor = $green
     $stat['height'].Text = "$height"; $bench['bheight'].Text = "$height"
     $pct = [Math]::Min(100, [Math]::Round($height * 100 / 101))  # faucet maturity, not sync
-    $syncPct.Text = "$pct %"; $syncFill.Width = [int](286 * $pct / 100)
+    $syncPct.Text = "$pct %"; $syncFill.Width = [int]($syncTrack.Width * $pct / 100)
     # v22 honest sync words: a solo seed has nobody to sync FROM, so it
     # must never sit on 'syncing'. Real sync = peers + headers ahead.
     $headers = if ($null -ne $st.headers) { [int]$st.headers } else { $height }
@@ -1846,15 +1942,35 @@ $timer.Add_Tick({
       'Mining to height 101 so faucet coins mature (100 confirmations). Spendable 0 until then is correct.'
     } else { 'Faucet coins are mature - real testnet drips can send.' }
     if ($null -ne $st.peers) { $stat['peers'].Text = "$($st.peers)"; $stat['connections'].Text = "$($st.peers)" }
-    if ($null -ne $st.mempoolBytes) { $stat['mempool'].Text = ('{0:N1} KB' -f ([double]$st.mempoolBytes / 1KB)) }
-    # v42: dashboard hashrate is the MEASURED miner rate from its log
-    # (fresh <30s), never the static-looking network estimate (the
-    # 46.7 H/s that never moved). Network est. stays in Benchmark.
-    if ($minerOn -and $null -ne $st.minerHashps -and
-        ($null -eq $st.minerLogAgeSec -or [int]$st.minerLogAgeSec -lt 30)) {
-      $stat['hashrate'].Text = Format-Hash ([double]$st.minerHashps)
-    } elseif ($minerOn) { $stat['hashrate'].Text = 'measuring...' }
-    else { $stat['hashrate'].Text = '-' }
+    else { $stat['connections'].Text = 'unknown' }
+    # KAT-2026-066: mempool stat is count + KB from local RPC (or
+    # unknown/stale) - the old bare-bytes text sat on 0.0 KB whenever
+    # the count was the thing Ivan needed. Detail line below carries
+    # source/freshness/tx list, gateway cross-check, in/out peers and
+    # the miner-hashrate source.
+    if ($st.mempoolStat) { Set-StatText $stat['mempool'] ([string]$st.mempoolStat) }
+    else { Set-StatText $stat['mempool'] 'unknown' }
+    # Miner hashrate: measured from logs\miner.log with age (poller
+    # formats it); stale/missing log = unknown/measuring, never a
+    # frozen 0.0 H/s. Network estimate stays in Benchmark.
+    if ($st.minerHashText) { Set-StatText $stat['hashrate'] ([string]$st.minerHashText) }
+    elseif ($minerOn) { Set-StatText $stat['hashrate'] 'measuring...' }
+    else { Set-StatText $stat['hashrate'] '-' }
+    $detailBits = @()
+    if ($st.heightLagText -and $st.heightLagLevel -ne 'ok') { $detailBits += [string]$st.heightLagText }
+    if ($st.mempoolDetail) { $detailBits += [string]$st.mempoolDetail }
+    if ($st.peerList) { $detailBits += [string]$st.peerList }
+    elseif ($st.peerDetail) { $detailBits += [string]$st.peerDetail }
+    if ($st.discoveryLabel) { $detailBits += [string]$st.discoveryLabel }
+    if ($st.minerHashSource) { $detailBits += [string]$st.minerHashSource }
+    if ($st.heightLagText -and $st.heightLagLevel -eq 'ok') { $detailBits += [string]$st.heightLagText }
+    # Stale-sync warning also owns the header label (fullscreen-visible),
+    # not just the detail line.
+    if ($st.heightLagLevel -eq 'severe' -or $st.heightLagLevel -eq 'warn') {
+      $runLabel.Text = ([char]0x26A0) + ' ' + [string]$st.heightLagText
+      $runLabel.ForeColor = $orange
+    }
+    if ($detailBits.Count -gt 0) { $netDetail.Text = ($detailBits -join ' | ') }
     if ($st.hashps -and [double]$st.hashps -gt 0) {
       $bench['bhash'].Text = Format-Hash ([double]$st.hashps)
       [void]$script:samples.Add([double]$st.hashps)
@@ -1862,8 +1978,8 @@ $timer.Add_Tick({
       $chart.Invalidate()
     }
     if ($null -ne $st.trusted) {
-      $stat['spendable'].Text = ('{0:N3} KAT' -f [double]$st.trusted)
-      $stat['immature'].Text = ('{0:N3} KAT' -f [double]$st.immature)
+      Set-StatText $stat['spendable'] ('{0:N3} KAT' -f [double]$st.trusted)
+      Set-StatText $stat['immature'] ('{0:N3} KAT' -f [double]$st.immature)
     }
     if ($st.blocks) {
       for ($i = 0; $i -lt 4; $i++) {
@@ -1904,6 +2020,7 @@ $timer.Add_Tick({
     foreach ($k in @('height','peers','connections','mempool','hashrate','chainsize','netsize','difficulty','spendable','immature')) {
       $stat[$k].Text = '-'
     }
+    $netDetail.Text = 'Node stopped - mempool/connections/miner detail unknown until START (local RPC, refreshed every few seconds).'
     foreach ($k in @('interval','perday','katday','eta','bhash','bdiff','bheight')) { $bench[$k].Text = '-' }
     $benchSource.Text = 'Node is stopped - press START (or 1 Start seed + 8 Mine KAT). Benchmark then measures your real pace, miner hashrate and difficulty; estimates are labelled.'
     for ($i = 0; $i -lt 4; $i++) { $blockTitle[$i].Text = 'Block -'; $blockSub[$i].Text = '-'; $blockTime[$i].Text = '' }
@@ -2065,4 +2182,38 @@ $form.Add_Shown({
     Start-Kat
   }
 })
+# KAT-2026-068 responsive scaling: capture design bounds once, then on
+# every resize scale uniformly + center (fullscreen fills the screen
+# instead of tiny top-left with empty right/bottom). Fonts scale with
+# bounds; stat values re-fit on next render via Set-StatText.
+if ($script:layoutHelpers) {
+  $script:designBounds = New-Object System.Collections.ArrayList
+  function Capture-Design($parent, [bool]$top) {
+    foreach ($c in $parent.Controls) {
+      [void]$script:designBounds.Add(@{ C = $c; Top = $top
+        X = $c.Location.X; Y = $c.Location.Y; W = $c.Width; H = $c.Height
+        FontSize = $c.Font.Size; FontName = $c.Font.Name; FontStyle = $c.Font.Style })
+      if ($c.Controls.Count -gt 0) { Capture-Design $c $false }
+    }
+  }
+  Capture-Design $form $true
+  function Apply-LayoutScale {
+    $lay = Get-KatLayoutScale $form.ClientSize.Width $form.ClientSize.Height
+    $script:layoutScale = [double]$lay.Scale
+    $form.SuspendLayout()
+    foreach ($d in $script:designBounds) {
+      $b = Get-KatScaledBounds @{ X = $d.X; Y = $d.Y; Width = $d.W; Height = $d.H } $lay.Scale $lay.OffsetX $lay.OffsetY $d.Top
+      $d.C.Location = New-Object System.Drawing.Point($b.X, $b.Y)
+      $d.C.Size = New-Object System.Drawing.Size($b.Width, $b.Height)
+      try { $d.C.Font = New-Object System.Drawing.Font($d.FontName, [Math]::Max(6.0, $d.FontSize * $lay.Scale), $d.FontStyle) } catch {}
+    }
+    # tab marker follows the current tab at the new scale
+    $tb = $tabBtns[$script:currentPage]
+    $tabMark.Location = New-Object System.Drawing.Point($tb.Location.X, $tabMark.Location.Y)
+    $form.ResumeLayout()
+    $script:renderedVersion = -1  # re-render so stat fonts re-fit
+  }
+  $form.Add_Resize({ try { Apply-LayoutScale } catch {} })
+  $form.Add_Shown({ try { Apply-LayoutScale } catch {} })
+}
 [void]$form.ShowDialog()
