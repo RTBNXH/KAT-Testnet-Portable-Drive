@@ -1,7 +1,13 @@
-KAT TESTNET APP v45 PORTABLE - ONE CLICK - INSTALL + FIRST RUN
+KAT TESTNET APP v46 PORTABLE - ONE CLICK - INSTALL + FIRST RUN
 ======================================================
 FOR A NEW PERSON (friend/family): 3 steps, one START.
 Testnet only. Testnet coins have NO value. Mainnet is not touched.
+
+WHAT CHANGED IN v46 (2026-12-29 miner seed + katd rebuild)
+- kat-miner.exe rebuilt: fixed genesis RandomX key every height,
+  wrong 2048-block seed epoch removed (old miner wrong past h2048).
+- katd.exe/kat-cli.exe rebuilt Windows x86-64 from canonical source
+  genesisfix 10234e1 + GBT longpoll. See RELEASE-NOTES-v46.txt.
 
 WHAT CHANGED IN v45 (2026-12-25 domain site parser)
 - Bundled gateway re-synced to current source: .kat domain site

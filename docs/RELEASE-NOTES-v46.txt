@@ -1,0 +1,23 @@
+KAT TESTNET APP v46 PORTABLE — 2026-12-29
+Testnet only. Coins have NO value. Mainnet NO-GO, not launched.
+
+WHAT CHANGED IN v46
+- Miner seed fix (merge 269b6436): kat-miner.exe rebuilt from fixed
+  source. RandomX key is the fixed genesis hash at every height;
+  the wrong Monero-style 2048-block seed epoch is removed. Old miner
+  builds could not mine correctly past height 2048.
+- katd.exe / kat-cli.exe rebuilt for Windows x86-64 from canonical
+  node source (genesisfix 10234e1 + GBT longpoll 4c6f9e7) if listed
+  in SHA256SUMS with new hashes; otherwise see build report blocker.
+- v45 domain-site parser gateway, Connect Seed, bootstrap kept.
+- v41 locked working rules kept: txindex repair, cookie wait,
+  beginner Move-chain prompt, visible node wait, plain errors,
+  fail-closed unplugged drive. Chain/wallets never wiped.
+
+VERIFY BEFORE RUNNING
+- Check the zip SHA-256 published in the repo README / release.
+- Inside the folder, SHA256SUMS.txt covers every shipped file.
+
+WINDOWS PROOF STILL REQUIRED
+- Cross-compiled PE32+ x86-64 binaries, imports checked.
+- Ivan's Windows run is the hardware proof.

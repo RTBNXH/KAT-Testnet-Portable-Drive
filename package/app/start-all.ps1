@@ -145,7 +145,7 @@ try {
   } catch { $logs = Join-Path $env:TEMP 'kat-logs'; try { New-Item -ItemType Directory -Path $logs -Force | Out-Null } catch {} }
 }
 $logFile = Join-Path $logs 'app-start.log'
-$script:pkgVersion = 'v45'
+$script:pkgVersion = 'v46'
 # v35/v36 diagnostics: shared across versions in the datadir, so a
 # connection failure leaves evidence even if this folder is deleted.
 $diagFile = Join-Path $datadir 'diagnostics.log'
@@ -596,7 +596,7 @@ $required = @('node\katd.exe','node\kat-cli.exe','node\kat.conf','miner\kat-mine
   'tunnel\start-tunnel.ps1','app\kat-app.ps1','app\resolve-datadir.ps1')
 $missing = @($required | Where-Object { -not (Test-Path (Join-Path $root $_)) })
 if ($missing.Count -gt 0) {
-  $msg = "Package is incomplete - missing: $($missing -join ', '). Re-unzip the full v45 package into a new folder. Your chain in $datadir is untouched."
+  $msg = "Package is incomplete - missing: $($missing -join ', '). Re-unzip the full v46 package into a new folder. Your chain in $datadir is untouched."
   Log "FAILED: $msg"; Write-Status 'failed' 'preflight' $msg; Exit-Backend 1
 }
 $firstRun = $firstRunDatadir
@@ -618,7 +618,7 @@ try {
   } elseif ($freeMB -lt 1024) { Log "WARNING: only $freeMB MB free on this drive - the chain will grow. Consider freeing space." }
 } catch {}
 if (-not $nodeExe) {
-  Log 'Bundled runtime missing (runtime\node.exe) and no Node.js on this PC - faucet/gateway/public link cannot run. Re-unzip the full v45 package.'
+  Log 'Bundled runtime missing (runtime\node.exe) and no Node.js on this PC - faucet/gateway/public link cannot run. Re-unzip the full v46 package.'
 }
 # v40: unblock our own binaries/scripts (Mark-of-the-Web from the
 # zip download). On a new external/USB folder SmartScreen/AV could
@@ -1029,7 +1029,7 @@ function Ensure-Node {
       }
     } catch { Diag "katd identity check unavailable: $($_.Exception.Message)" }
     if ($staleNode) {
-      Log 'Old katd from another package folder is running - stopping it cleanly and restarting the v45 node (chain + wallets kept in the datadir).'
+      Log 'Old katd from another package folder is running - stopping it cleanly and restarting the v46 node (chain + wallets kept in the datadir).'
       Invoke-Cli @('stop') | Out-Null
       if (-not (Wait-Until { -not (Test-Rpc) } 30)) {
         Log 'Old node did not stop in 30s - adopting it rather than killing anything. STOP everything, then START, to upgrade the node.'
@@ -1354,7 +1354,7 @@ function Find-Faucet {
 function Ensure-Faucet {
   Write-Status 'starting' 'faucet' 'Step 3 of 6: starting the faucet (this PC only)...'
   Log 'STEP 3 of 6: faucet.'
-  if (-not $nodeExe) { Mark-Down 'faucet' 'bundled runtime\node.exe is missing. Re-unzip the full v45 package.'; return $false }
+  if (-not $nodeExe) { Mark-Down 'faucet' 'bundled runtime\node.exe is missing. Re-unzip the full v46 package.'; return $false }
   $fp = Find-Faucet
   if ($fp) {
     $script:faucetPort = $fp
@@ -1390,7 +1390,7 @@ function Get-GatewayHealth($p) { return (Get-Json "http://127.0.0.1:$p/health") 
 function Ensure-Gateway {
   Write-Status 'starting' 'gateway' 'Step 4 of 6: starting the gateway (explorer + faucet claim)...'
   Log 'STEP 4 of 6: gateway.'
-  if (-not $nodeExe) { Mark-Down 'gateway' 'bundled runtime\node.exe is missing. Re-unzip the full v45 package.'; return $false }
+  if (-not $nodeExe) { Mark-Down 'gateway' 'bundled runtime\node.exe is missing. Re-unzip the full v46 package.'; return $false }
   $configFile = Join-Path $datadir 'gateway-config.txt'   # shared across versions
   $wantFaucet = if ($script:faucetPort) { "$($script:faucetPort)" } else { 'none' }
   # v35: stamp includes package + gateway file hash. v34 stamped

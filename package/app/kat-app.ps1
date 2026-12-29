@@ -146,7 +146,7 @@ if (-not $mutexAcquired) {
   $activated = $false
   try {
     $shell = New-Object -ComObject WScript.Shell
-    foreach ($title in 'KAT - Killah Audio Tools (Testnet) v45','KAT - Killah Audio Tools (Testnet) v44','KAT - Killah Audio Tools (Testnet) v43','KAT - Killah Audio Tools (Testnet) v42','KAT - Killah Audio Tools (Testnet) v41','KAT - Killah Audio Tools (Testnet) v40','KAT - Killah Audio Tools (Testnet) v39','KAT - Killah Audio Tools (Testnet) v38','KAT - Killah Audio Tools (Testnet) v37','KAT - Killah Audio Tools (Testnet) v36','KAT - Killah Audio Tools (Testnet) v26') {
+    foreach ($title in 'KAT - Killah Audio Tools (Testnet) v46','KAT - Killah Audio Tools (Testnet) v45','KAT - Killah Audio Tools (Testnet) v44','KAT - Killah Audio Tools (Testnet) v43','KAT - Killah Audio Tools (Testnet) v42','KAT - Killah Audio Tools (Testnet) v41','KAT - Killah Audio Tools (Testnet) v40','KAT - Killah Audio Tools (Testnet) v39','KAT - Killah Audio Tools (Testnet) v38','KAT - Killah Audio Tools (Testnet) v37','KAT - Killah Audio Tools (Testnet) v36','KAT - Killah Audio Tools (Testnet) v26') {
       if ($shell.AppActivate($title)) { $activated = $true; break }
     }
   } catch {}
@@ -176,7 +176,7 @@ $fontBig = New-Object System.Drawing.Font('Segoe UI', 20, [System.Drawing.FontSt
 $fontMono= New-Object System.Drawing.Font('Consolas', 9)
 
 $form = New-Object System.Windows.Forms.Form
-$form.Text = 'KAT - Killah Audio Tools (Testnet) v45'
+$form.Text = 'KAT - Killah Audio Tools (Testnet) v46'
 $form.ClientSize = New-Object System.Drawing.Size(1100, 800)
 $form.MinimumSize = New-Object System.Drawing.Size(1040, 780)
 $form.StartPosition = 'CenterScreen'
@@ -256,7 +256,7 @@ $form.Controls.Add($logo)
 $form.Controls.Add((New-Label 'KAT Node' 94 10 180 34 $fontTitle $ink))
 $runLabel = New-Label (([char]0x25CF) + ' Stopped') 262 20 170 22 $fontH $muted
 $form.Controls.Add($runLabel)
-$form.Controls.Add((New-Label 'Killah Audio Tools - Testnet v45 - coins have NO value - mainnet untouched' 94 46 560 20 $fontSm $muted))
+$form.Controls.Add((New-Label 'Killah Audio Tools - Testnet v46 - coins have NO value - mainnet untouched' 94 46 560 20 $fontSm $muted))
 $connectBtn = New-Button '+ WALLET / PORTAL' 884 18 128 38 $indigo ([System.Drawing.Color]::White) $fontH
 $form.Controls.Add($connectBtn)
 $minBtn = New-Button '-' 1024 18 28 38 $bg $muted $fontH
