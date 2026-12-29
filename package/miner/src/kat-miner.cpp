@@ -10,9 +10,10 @@
 //
 // KAT PoW (see node src/randomx_pow.h): PoW hash =
 // RandomX(seed_key, 80-byte pure header), compared little-endian
-// against the nBits target. Seed epochs are 2048 blocks; the seed
-// key is the block hash at epoch_start - 64 (genesis hash for the
-// first epoch). XMRig cannot mine KAT as-is (Monero blob/stratum);
+// against the nBits target. KAT consensus uses a FIXED seed key:
+// the genesis block hash at EVERY height. There is no 2048-block
+// seed epoch (that was a bug: blocks found at height >= 2048 under
+// an epoch seed fail node PoW validation). XMRig cannot mine KAT as-is (Monero blob/stratum);
 // this miner speaks KAT's template + header format directly.
 //
 // Modes:
@@ -389,9 +390,11 @@ static std::vector<unsigned char> MerkleRoot(const Template& t,
 }
 
 // ------------------------------------------------------------------ main
-static int64_t SeedHeightFor(int64_t height) {
-    if (height < 2048) return 0;
-    return (height / 2048) * 2048 - 64;
+// Fixed genesis-hash RandomX key at every height (canonical KAT
+// consensus, verified h2047/2048/4096/100000 in node regression
+// vectors). Never reintroduce Monero-style seed epochs.
+static int64_t SeedHeightFor(int64_t /*height*/) {
+    return 0;
 }
 static bool HashMeetsTarget(const unsigned char hash[32], const unsigned char target_le[32]) {
     for (int i = 31; i >= 0; --i) {
@@ -546,7 +549,7 @@ int main(int argc, char** argv) {
             seed_key.assign(disp.rbegin(), disp.rend()); // internal byte order
         }
         if (seed_key != current_seed) {
-            std::printf("RandomX seed epoch for height %lld (seed block %lld): "
+            std::printf("RandomX fixed genesis seed for height %lld (seed block %lld): "
                         "initialising %s...\n", (long long)t.height, (long long)seed_height,
                         full_mem ? "dataset (takes a minute)" : "cache");
             std::fflush(stdout);
@@ -660,16 +663,13 @@ int main(int argc, char** argv) {
                             (long long)blocks_found, (int)(elapsed / 60), (int)elapsed % 60);
                 std::fflush(stdout);
                 last_hashes = h; last_stat = now;
-                // Tip moved (someone else / another miner)? Refresh.
+                // Tip moved? Compare best-block HASH (not height) so
+                // same-height reorganizations also invalidate stale work.
                 std::string r;
-                if (rpc.Call("getblockcount", "[]", r) && !RpcError(r)) {
-                    size_t p = r.find("\"result\"");
-                    int64_t count = p == std::string::npos ? -1
-                                    : std::strtoll(r.c_str() + r.find(':', p) + 1, nullptr, 10);
-                    if (count >= 0 && count != t.height - 1) {
-                        std::printf("  tip moved to %lld - refreshing template\n", (long long)count);
-                        stop = true;
-                    }
+                if (rpc.Call("getbestblockhash", "[]", r) && !RpcError(r) &&
+                    r.find(t.prev_hash_hex) == std::string::npos) {
+                    std::printf("  tip hash changed - refreshing template\n");
+                    stop = true;
                 }
             }
             if (now - round_start >= std::chrono::seconds(60)) stop = true; // refresh txs/time
