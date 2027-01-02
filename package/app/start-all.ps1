@@ -639,7 +639,19 @@ try {
 Diag "preflight root=$root datadir=$datadir only=$Only"
 
 # ================= NODE =================
+# KAT-2026-067 bootstrap peer list: the ONLY public P2P peer today is
+# the AWS anchor (IP + hostname = same node). Gateway1/2/3 and the RAK
+# Cloudflare tunnels are HTTP read gateways - they do NOT create P2P
+# peers and are never dialed as addnode. RAK nodes are LAN/NAT, no
+# public P2P address. No home/LAN IP is published; RPC stays local.
+# peer-status.ps1 holds the list + safety gate (public, 19333 only);
+# fall back to the same two targets if that file is missing.
 $script:seedTargets = @('3.143.3.104:19333','testnet-seed.8ie8ieengine.xyz:19333')
+try {
+  . (Join-Path $PSScriptRoot 'peer-status.ps1')
+  $bootstrap = @(Get-KatBootstrapTargets)
+  if ($bootstrap.Count -gt 0) { $script:seedTargets = $bootstrap }
+} catch {}
 function Test-SeedTcp([string]$hostName, [int]$port) {
   # Diagnostic only: proves outbound TCP reachability from this PC.
   # A failure here + peers 0 = firewall/ISP/anchor-down, not katd.
@@ -671,7 +683,14 @@ function Dial-Seed {
       if ([string]$peer.addr -match '^3\.143\.3\.104:') { $seedConnected = $true }
     }
   } catch {}
-  if ($seedConnected) { Log "Seed peer: anchor already connected (peers $peers)."; return $true }
+  if ($seedConnected) {
+    Log "Seed peer: anchor already connected (peers $peers)."
+    try {
+      $pv = ConvertTo-KatPeerListView $pi0
+      Log (Format-KatPeerList $pv); Log (Format-KatDiscoveryLabel $pv)
+    } catch {}
+    return $true
+  }
   if ($peers -gt 0) { Log "Peers $peers but the SEED anchor is not one of them - dialing seed anyway (a lone peer can be a stale fork). " }
   try {
     $dns = [System.Net.Dns]::GetHostAddresses('testnet-seed.8ie8ieengine.xyz') |
