@@ -736,7 +736,7 @@ export function createMarkets({ indexer, feeRecipient, storePath,
       return send(req, res, 400, { ok: false,
         error: 'PSBT_FEE_OUTPUT_MISMATCH', ...label(),
         detail: 'output ' + parsed.feeOutputIndex + ' must be ' + feeSat
-          + ' sat (ceil 1.5% of price) to ' + feeRecipient });
+          + ' Katoshi (ceil 1.5% of price) to ' + feeRecipient });
     }
     if (feeSat < DUST_SAT) return fail(req, res, 400, 'FEE_BELOW_DUST');
     let asset;
