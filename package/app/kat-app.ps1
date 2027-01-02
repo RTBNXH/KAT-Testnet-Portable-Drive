@@ -265,7 +265,7 @@ $closeBtn = New-Button 'X' 1056 18 28 38 $bg $muted $fontH
 $form.Controls.Add($closeBtn)
 
 # ---------- tabs ----------
-$tabNames = @('Dashboard','Devices','Benchmark','Plugins','Settings')
+$tabNames = @('Dashboard','Assets','Devices','Benchmark','Plugins','Settings')
 $tabBtns = @{}
 $tx = 24
 foreach ($name in $tabNames) {
@@ -278,6 +278,7 @@ foreach ($name in $tabNames) {
 $tabLine = New-Object System.Windows.Forms.Panel
 $tabLine.Location = New-Object System.Drawing.Point(24,120)
 $tabLine.Size = New-Object System.Drawing.Size(1052,1)
+$tabLine.Anchor = 'Top,Left,Right'
 $tabLine.BackColor = $border
 $form.Controls.Add($tabLine)
 $tabMark = New-Object System.Windows.Forms.Panel
@@ -291,6 +292,7 @@ foreach ($name in $tabNames) {
   $pg = New-Object System.Windows.Forms.Panel
   $pg.Location = New-Object System.Drawing.Point(0,128)
   $pg.Size = New-Object System.Drawing.Size(1100,596)
+  $pg.Anchor = 'Top,Bottom,Left,Right'
   $pg.BackColor = $bg
   $pg.Visible = ($name -eq 'Dashboard')
   $form.Controls.Add($pg)
@@ -463,6 +465,246 @@ $chart.Add_Paint({
   $e.Graphics.DrawLines($pen, [System.Drawing.PointF[]]$pts.ToArray([System.Drawing.PointF]))
 })
 $netCard.Controls.Add($chart)
+
+
+# ================= ASSETS (receive / watch + send selector) =================
+# Display names (2026-12-29): Runes -> KATRUNES (singular KatRune),
+# 1 KAT = 100,000,000 Katoshi. Display only: API routes/JSON fields
+# (/runes, runeBalances, balanceSat) and protocol bytes are unchanged.
+# This page is RECEIVE / WATCH ONLY. Portable has no proven PSBT
+# signing path, so Send is FAIL-CLOSED: the selector + review exist
+# so the asset choice is explicit, but review always blocks with a
+# plain label and NOTHING is signed or broadcast - never a fake send.
+# Protected UTXOs (Katordinals / KatRunes / domains / KATLAS /
+# characters riding on them) are never plain-KAT spendable.
+$assetsPage = $pages['Assets']
+$assetHead = New-Card 24 8 1052 118
+$assetHead.Anchor = 'Top,Left,Right'
+$assetsPage.Controls.Add($assetHead)
+$assetHead.Controls.Add((New-Label 'Assets - receive / watch (testnet, coins have NO value)' 22 14 700 24 $fontH $ink))
+$assetHead.Controls.Add((New-Label 'Your tkat1 receive address (watch-only here; no seed, no keys on this page):' 22 42 700 20 $fontSm $muted))
+$assetAddrBox = New-Object System.Windows.Forms.TextBox
+$assetAddrBox.Location = New-Object System.Drawing.Point(22,64)
+$assetAddrBox.Size = New-Object System.Drawing.Size(620,28)
+$assetAddrBox.Anchor = 'Top,Left,Right'
+$assetAddrBox.Font = $fontMono; $assetAddrBox.BorderStyle = 'FixedSingle'
+$assetHead.Controls.Add($assetAddrBox)
+$assetPasteBtn = New-Button 'Paste' 652 62 80 32 $softBg $ink $fontSm
+$assetPasteBtn.Anchor = 'Top,Right'
+$assetHead.Controls.Add($assetPasteBtn)
+$assetCopyBtn = New-Button 'Copy receive address' 740 62 170 32 $softBg $ink $fontSm
+$assetCopyBtn.Anchor = 'Top,Right'
+$assetHead.Controls.Add($assetCopyBtn)
+$assetRefreshBtn = New-Button 'Refresh assets' 918 62 112 32 $orange ([System.Drawing.Color]::White) $fontSm
+$assetRefreshBtn.Anchor = 'Top,Right'
+$assetHead.Controls.Add($assetRefreshBtn)
+$assetSource = New-Label 'Not loaded yet. Press Refresh assets (local gateway first, public gateway fallback).' 22 94 1000 20 $fontSm $muted
+$assetSource.Anchor = 'Top,Left,Right'
+$assetHead.Controls.Add($assetSource)
+
+# Asset cards in a wrapping flow panel: cards reflow when the window
+# is resized / maximized instead of clipping at the old fixed size.
+$assetFlow = New-Object System.Windows.Forms.FlowLayoutPanel
+$assetFlow.Location = New-Object System.Drawing.Point(24,134)
+$assetFlow.Size = New-Object System.Drawing.Size(1052,268)
+$assetFlow.Anchor = 'Top,Bottom,Left,Right'
+$assetFlow.WrapContents = $true
+$assetFlow.AutoScroll = $true
+$assetFlow.BackColor = $bg
+$assetsPage.Controls.Add($assetFlow)
+$assetCards = @{}
+foreach ($def in @(
+  @('kat',       'KAT (spendable)',        'Full KAT + Katoshi. Protected UTXOs excluded.'),
+  @('katrunes',  'KATRUNES',               'KatRune balances (technical: etch / mint).'),
+  @('katord',    'Katordinals',            'Inscriptions owned by this address.'),
+  @('katlas',    'KATLAS',                 'Plots are Katordinals; gateway plot index pending.'),
+  @('chars',     'Characters',             'Character Katordinals; gateway index pending.'),
+  @('domains',   'Domains .kat/.kom/.rom/.8ie', '.kat indexed here; .kom/.rom/.8ie pending.'),
+  @('rare',      'Rare KATs',              'Rare Katoshi (unit: Katoshi). Gateway rare index pending.'),
+  @('protected', 'PROTECTED UTXOS',        'Never spend these as plain KAT.')
+)) {
+  $card = New-Card 0 0 338 122
+  $card.Margin = New-Object System.Windows.Forms.Padding(0,0,12,12)
+  $card.Controls.Add((New-Label $def[1] 18 12 300 22 $fontH $ink))
+  $val = New-Label '-' 18 38 302 34 $fontBig $ink
+  $card.Controls.Add($val)
+  $det = New-Label $def[2] 18 76 302 42 $fontSm $muted
+  $card.Controls.Add($det)
+  $assetFlow.Controls.Add($card)
+  $assetCards[$def[0]] = @{ Value = $val; Detail = $det }
+}
+$assetCards['protected'].Value.ForeColor = $red
+
+# ---- Send selector: explicit asset choice, signing fail-closed ----
+$sendCard = New-Card 24 414 1052 168
+$sendCard.Anchor = 'Bottom,Left,Right'
+$assetsPage.Controls.Add($sendCard)
+$sendCard.Controls.Add((New-Label 'Send - choose the asset first' 22 14 500 24 $fontH $ink))
+$sendBlocked = New-Label 'SEND BLOCKED on Portable: PSBT signing is unproven here, so this app will not sign or broadcast. Nothing is sent from this page - use the portal / extension wallet to send.' 22 40 1008 34 $fontSm $red
+$sendBlocked.Anchor = 'Top,Left,Right'
+$sendCard.Controls.Add($sendBlocked)
+$sendCard.Controls.Add((New-Label 'Asset:' 22 82 60 22 $font $ink))
+$sendAssetBox = New-Object System.Windows.Forms.ComboBox
+$sendAssetBox.Location = New-Object System.Drawing.Point(84,80)
+$sendAssetBox.Size = New-Object System.Drawing.Size(230,28)
+$sendAssetBox.DropDownStyle = 'DropDownList'
+$sendAssetBox.Font = $font
+[void]$sendAssetBox.Items.AddRange(@('KAT','KatRunes (KATRUNES)','Katordinals','KATLAS plot','Character','Rare KATs (rare Katoshi)','Domain (.kat)','Domain (.kom)','Domain (.rom)','Domain (.8ie)'))
+$sendAssetBox.SelectedIndex = 0
+$sendCard.Controls.Add($sendAssetBox)
+$sendCard.Controls.Add((New-Label 'To (tkat1):' 330 82 80 22 $font $ink))
+$sendToBox = New-Object System.Windows.Forms.TextBox
+$sendToBox.Location = New-Object System.Drawing.Point(412,80)
+$sendToBox.Size = New-Object System.Drawing.Size(330,28)
+$sendToBox.Anchor = 'Top,Left,Right'
+$sendToBox.Font = $fontMono; $sendToBox.BorderStyle = 'FixedSingle'
+$sendCard.Controls.Add($sendToBox)
+$sendCard.Controls.Add((New-Label 'Amount / item:' 756 82 110 22 $font $ink))
+$sendAmtBox = New-Object System.Windows.Forms.TextBox
+$sendAmtBox.Location = New-Object System.Drawing.Point(868,80)
+$sendAmtBox.Size = New-Object System.Drawing.Size(162,28)
+$sendAmtBox.Anchor = 'Top,Right'
+$sendAmtBox.Font = $font; $sendAmtBox.BorderStyle = 'FixedSingle'
+$sendCard.Controls.Add($sendAmtBox)
+$sendHint = New-Label 'KAT send must exclude protected UTXOs (Katordinals/KatRunes/domains). Spendable KAT above already excludes them.' 22 114 760 40 $fontSm $muted
+$sendHint.Anchor = 'Top,Left,Right'
+$sendCard.Controls.Add($sendHint)
+$sendReviewBtn = New-Button 'Review send (blocked)' 868 112 162 36 $softBg $red $fontSm
+$sendReviewBtn.Anchor = 'Top,Right'
+$sendCard.Controls.Add($sendReviewBtn)
+
+$script:sendHints = @{
+  'KAT' = 'KAT send must exclude protected UTXOs (Katordinals/KatRunes/domains/KATLAS/characters). Spendable KAT above already excludes them. Amount in KAT (1 KAT = 100,000,000 Katoshi).'
+  'KatRunes (KATRUNES)' = 'KatRune send moves a protected UTXO with a runestone edict (technical: etch/mint/transfer). Never pick its UTXO as plain KAT. Amount in KatRunes.'
+  'Katordinals' = 'Katordinal send moves its protected UTXO whole. Item = inscription number or id. It must never be spent as plain KAT or lost to fee.'
+  'KATLAS plot' = 'KATLAS plot send moves the plot Katordinal UTXO whole. Item = plot number. Protected: never plain KAT, never lost to fee.'
+  'Character' = 'Character send moves the character Katordinal UTXO whole. Item = inscription number or id. Protected: never plain KAT.'
+  'Rare KATs (rare Katoshi)' = 'Rare KATs send moves the rare-Katoshi UTXO whole (unit: Katoshi). Item = UTXO / Katoshi position. Protected: never plain KAT, never lost to fee. Verify rarity in the portal first - gateway index pending.'
+  'Domain (.kat)' = '.kat domain send transfers the canonical domain inscription UTXO. Item = name.kat. Protected: never plain KAT.'
+  'Domain (.kom)' = '.kom domain send transfers its domain inscription UTXO. Item = name.kom. Gateway index pending - verify ownership in the portal first.'
+  'Domain (.rom)' = '.rom domain send transfers its domain inscription UTXO. Item = name.rom. Gateway index pending - verify ownership in the portal first.'
+  'Domain (.8ie)' = '.8ie domain send transfers its domain inscription UTXO. Item = name.8ie. Gateway index pending - verify ownership in the portal first.'
+}
+$sendAssetBox.Add_SelectedIndexChanged({
+  $sendHint.Text = $script:sendHints[[string]$sendAssetBox.SelectedItem]
+})
+$assetPasteBtn.Add_Click({
+  $t = [System.Windows.Forms.Clipboard]::GetText()
+  if ($t) { $assetAddrBox.Text = $t.Trim() }
+})
+$assetCopyBtn.Add_Click({
+  if ($assetAddrBox.Text.Trim()) {
+    [System.Windows.Forms.Clipboard]::SetText($assetAddrBox.Text.Trim())
+    $assetSource.Text = 'Receive address copied. Share only the tkat1 address - never a seed or password.'
+  }
+})
+$tabBtns['Assets'].Add_Click({
+  if (-not $assetAddrBox.Text.Trim() -and $addrBox.Text.Trim()) {
+    $assetAddrBox.Text = $addrBox.Text.Trim()
+  }
+})
+function Get-AssetJson([string]$base, [string]$path) {
+  return Invoke-RestMethod -Uri ($base + $path) -TimeoutSec 10 -ErrorAction Stop
+}
+$assetRefreshBtn.Add_Click({
+  $addr = $assetAddrBox.Text.Trim()
+  if ($addr -notmatch '^tkat1(p[ac-hj-np-z02-9]{58}|q([ac-hj-np-z02-9]{38}|[ac-hj-np-z02-9]{58}))$') {
+    $assetSource.Text = 'Paste a full tkat1 receive address first (testnet only). Nothing was loaded.'
+    return
+  }
+  $bases = @()
+  try {
+    if ($script:state -and $script:state.gatewayPort -gt 0) {
+      $bases += ('http://127.0.0.1:' + $script:state.gatewayPort)
+    }
+  } catch {}
+  $bases += 'https://gateway.8ie8ieengine.xyz'
+  $view = $null; $usedBase = $null; $lastErr = ''
+  foreach ($base in $bases) {
+    try {
+      $view = Get-AssetJson $base ('/address/' + $addr + '?utxo_limit=500')
+      $usedBase = $base; break
+    } catch { $lastErr = $_.Exception.Message }
+  }
+  if (-not $view) {
+    $assetSource.Text = "Could not load assets (gateway unreachable / indexer not synced): $lastErr"
+    return
+  }
+  # KAT: full precision KAT + Katoshi; spendable excludes protected.
+  $spendSat = [long]$view.spendableSat
+  $assetCards['kat'].Value.Text = ('{0:N8} KAT' -f ($spendSat / 100000000.0))
+  $assetCards['kat'].Detail.Text = ('{0:N0} Katoshi spendable. Total {1:N8} KAT incl. protected/immature.' -f $spendSat, ([long]$view.balanceSat / 100000000.0))
+  $prot = [int]$view.protectedUtxoCount
+  $assetCards['protected'].Value.Text = "$prot protected"
+  $assetCards['protected'].Detail.Text = if ($prot -gt 0) {
+    'WARNING: these UTXOs carry Katordinals/KatRunes/domains. Never select them as plain KAT - spending one can lose the asset to fee.'
+  } else { 'No protected UTXOs at this address. Still check before any send.' }
+  # Katordinals + honest KATLAS/character classification.
+  $insc = @($view.inscriptions | Where-Object { $_ })
+  $assetCards['katord'].Value.Text = "$([int]$view.inscriptionCount) Katordinals"
+  $assetCards['katord'].Detail.Text = if ($insc.Count) {
+    'Latest: #' + (($insc | Select-Object -Last 3 | ForEach-Object { $_.number }) -join ', #')
+  } else { 'No Katordinals at this address.' }
+  $katlas = @($insc | Where-Object { [string]$_.metaprotocol -match 'katlas' })
+  $chars  = @($insc | Where-Object { [string]$_.metaprotocol -match 'character' })
+  $assetCards['katlas'].Value.Text = if ($katlas.Count) { "$($katlas.Count) KATLAS" } else { 'Not indexed yet' }
+  $assetCards['katlas'].Detail.Text = 'KATLAS plots are Katordinals. This gateway has no plot index yet, so unclassified plots stay counted under Katordinals - check the portal.'
+  $assetCards['chars'].Value.Text = if ($chars.Count) { "$($chars.Count) characters" } else { 'Not indexed yet' }
+  $assetCards['chars'].Detail.Text = 'Characters are Katordinals. This gateway has no character index yet, so they stay counted under Katordinals - check the portal.'
+  # KATRUNES via the display alias, canonical /runes fallback for
+  # gateways that predate the alias. JSON fields unchanged either way.
+  try {
+    try { $kr = Get-AssetJson $usedBase ('/address/' + $addr + '/katrunes') }
+    catch { $kr = Get-AssetJson $usedBase ('/address/' + $addr + '/runes') }
+    $bals = @($kr.runeBalances | Where-Object { $_ })
+    $assetCards['katrunes'].Value.Text = "$($bals.Count) KATRUNES"
+    $assetCards['katrunes'].Detail.Text = if ($bals.Count) {
+      (($bals | Select-Object -First 3 | ForEach-Object {
+        '{0} {1}' -f $_.displayAmount, $(if ($_.spacedName) { $_.spacedName } else { $_.name })
+      }) -join '; ')
+    } else { 'No KatRune balances. Forge a KatRune (etch) in the portal.' }
+  } catch {
+    $assetCards['katrunes'].Value.Text = 'Unavailable'
+    $assetCards['katrunes'].Detail.Text = 'KATRUNES endpoint did not answer - not shown as zero.'
+  }
+  # Domains: .kat indexed; .kom/.rom/.8ie labelled pending, not zero.
+  try {
+    $dom = Get-AssetJson $usedBase ('/address/' + $addr + '/domains')
+    $names = @($dom.domains | Where-Object { $_ } | ForEach-Object { $_.name })
+    $assetCards['domains'].Value.Text = "$([int]$dom.domainCount) .kat domains"
+    $assetCards['domains'].Detail.Text = ($(if ($names.Count) { ($names | Select-Object -First 3) -join ', ' } else { 'No .kat domains.' }) +
+      ' .kom/.rom/.8ie index pending - not shown as zero.')
+  } catch {
+    $assetCards['domains'].Value.Text = 'Unavailable'
+    $assetCards['domains'].Detail.Text = 'Domain endpoint did not answer - not shown as zero.'
+  }
+  $assetCards['rare'].Value.Text = 'Not indexed yet'
+  $assetCards['rare'].Detail.Text = 'Rare KATs are rare Katoshi (unit: Katoshi). This gateway has no rare-Katoshi index yet, so they are not shown as zero. Treat any rare-Katoshi UTXO as protected - never plain KAT, never lost to fee.'
+  $assetSource.Text = "Loaded from $usedBase (indexer height $($view.indexerHeight)). Receive/watch only - no keys used."
+  AppLog "Assets refreshed for $addr from $usedBase (protected UTXOs: $prot)."
+})
+$sendReviewBtn.Add_Click({
+  # FAIL-CLOSED BY DESIGN: validate + summarise, then block. There is
+  # no PSBT build/sign/broadcast path in Portable until signing is
+  # proven on Windows hardware; a review must never look like a send.
+  $asset = [string]$sendAssetBox.SelectedItem
+  $to = $sendToBox.Text.Trim(); $amt = $sendAmtBox.Text.Trim()
+  if ($to -notmatch '^tkat1(p[ac-hj-np-z02-9]{58}|q([ac-hj-np-z02-9]{38}|[ac-hj-np-z02-9]{58}))$') {
+    $sendHint.Text = 'Enter a full tkat1 recipient address first. Nothing was sent.'
+    return
+  }
+  if (-not $amt) {
+    $sendHint.Text = "Enter the $asset amount / item first. Nothing was sent."
+    return
+  }
+  if (($asset -eq 'KAT' -or $asset -like 'KatRunes*') -and $amt -notmatch '^[0-9]+(\.[0-9]+)?$') {
+    $sendHint.Text = 'Amount must be a plain number. Nothing was sent.'
+    return
+  }
+  $msg = "Review only - SEND BLOCKED.`r`n`r`nAsset: $asset`r`nTo: $to`r`nAmount / item: $amt`r`n`r`nPortable has no proven PSBT signing path yet, so it will not sign or broadcast and no fake send is made. Protected UTXOs must never be spent as plain KAT. Use the portal / extension wallet to send, then Refresh assets here to watch it land."
+  [System.Windows.Forms.MessageBox]::Show($msg, 'KAT - send blocked (signing unproven)') | Out-Null
+  AppLog "Send review blocked (fail-closed): $asset to $to amount/item $amt - nothing signed or broadcast."
+})
 
 # ================= DEVICES =================
 # Real detection from Windows (CIM): CPU model/cores/clock, GPU model(s)/
@@ -756,8 +998,10 @@ $setCard2.Controls.Add((New-Label 'Stale/fork? Connect Seed Now first (exact ver
 
 # ---------- bottom strip: status + public link ----------
 $statusLine = New-Label 'Tap the Mining circle. Everything else happens for you.' 24 722 430 40 $fontH $ink
+$statusLine.Anchor = 'Bottom,Left'
 $form.Controls.Add($statusLine)
 $svcStrip = New-Label 'Node: Stopped  Miner: Stopped  Faucet: Stopped  Gateway: Stopped  Link: Stopped' 24 764 430 30 $fontSm $muted
+$svcStrip.Anchor = 'Bottom,Left'
 $form.Controls.Add($svcStrip)
 $form.Controls.Add((New-Label 'Public link:' 466 736 190 22 $fontSm $muted))
 $urlBox = New-Object System.Windows.Forms.TextBox
@@ -768,6 +1012,8 @@ $urlBox.BorderStyle = 'FixedSingle'; $urlBox.ReadOnly = $true
 $urlBox.Text = '(appears after START)'
 $form.Controls.Add($urlBox)
 $copyBtn = New-Button 'Copy' 976 758 100 28 $softBg $ink $fontSm
+$copyBtn.Anchor = 'Bottom,Right'
+$urlBox.Anchor = 'Bottom,Left,Right'
 $form.Controls.Add($copyBtn)
 function AppLog([string]$m) {
   if ($logBox.TextLength -gt 60000) { $logBox.Text = $logBox.Text.Substring(30000) }

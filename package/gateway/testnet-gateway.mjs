@@ -106,7 +106,9 @@
  *                     records {}, never re-claimable
  *  /address/<address>/domains  canonical .kat domains currently
  *                     owned by the address (cap 100)
- *  /runes             all etched runes, latest first (etch
+ *  /runes             all etched KatRunes (KATRUNES display;
+ *                     /katrunes alias, same handler/JSON),
+ *                     latest first (etch
  *                     height desc, then rune number desc); each
  *                     rune carries number + lastActivityHeight
  *  /rune/<id-or-name> one rune, e.g. /rune/101:1 or /rune/KILLAH
@@ -450,7 +452,7 @@ export function buildMempoolView(raw, info) {
      confirming within T blocks is the ancestor rate of the last tx
      that fits in T x BLOCK_VSIZE_CAP. If the whole mempool fits,
      the node relay floor suffices. If congested, bid one 0.1
-     sat/vB step above the cutoff to displace the marginal tx.
+     Katoshi/vB step above the cutoff to displace the marginal tx.
      Floor = max(minrelaytxfee, mempoolminfee) from getmempoolinfo;
      if the node reports neither, tiers are null (UNKNOWN). */
   const floorRate = [minRelay, mempoolMin].filter(
@@ -1494,10 +1496,10 @@ export class BlockIndexer {
         && received === 1000000000 && sent === 0;
       const label = {
         coinbase: 'Coinbase (mined)',
-        etch: 'Etched ' + (primary?.spacedName || 'rune'),
-        mint: 'Minted ' + (primary?.spacedName || 'rune'),
+        etch: 'Forged KatRune (etch) ' + (primary?.spacedName || ''),
+        mint: 'Minted KatRune ' + (primary?.spacedName || ''),
         inscribe: 'Inscribed ' + (myInscriptions[0]?.id || ''),
-        burn: 'Burned ' + (primary?.spacedName || 'rune'),
+        burn: 'Burned KatRune ' + (primary?.spacedName || ''),
         faucet: 'Faucet claim',
         transfer: possibleFaucetClaim
           ? 'Received 10 KAT (possible faucet claim — sender not verified)'
@@ -1825,6 +1827,9 @@ export class BlockIndexer {
       coinbase: v.coinbase, vsize: v.vsize,
       totalOutSat: v.totalOutSat, feeSat: v.feeSat,
       feeRateSatPerVb: v.feeRateSatPerVb,
+      // Katoshi display alias (1 KAT = 100,000,000 Katoshi);
+      // feeRateSatPerVb kept for existing clients.
+      feeRateKatoshiPerVb: v.feeRateSatPerVb,
       inputCount: v.vin.length, outputCount: v.vout.length,
     };
   }
@@ -2271,7 +2276,8 @@ export function createGateway(cfg, deps = {}) {
           rpc('getnetworkinfo').catch(() => null),
           rpc('estimatesmartfee', [6]).catch(() => null),
         ]);
-        // feerate is KAT/kvB; sat/vB = feerate * 1e5. Null when the
+        // feerate is KAT/kvB; Katoshi/vB = feerate * 1e5 (display;
+        // feeRateSatPerVb JSON field kept for compatibility). Null when the
         // node has no estimate (quiet testnet) — never invented.
         const feeRateSatPerVb = fee && typeof fee.feerate === 'number'
           && fee.feerate > 0 ? Math.ceil(fee.feerate * 1e5 * 100) / 100
@@ -2290,8 +2296,9 @@ export function createGateway(cfg, deps = {}) {
           indexerState: indexer.state, indexerHeight: indexer.height,
           indexerUpdatedAt: indexer.updatedAt,
           feeRateSatPerVb,
+          feeRateKatoshiPerVb: feeRateSatPerVb,
           forgeFeeRecipient: cfg.forgeFeeRecipient || null,
-          forgeFeeModel: 'inscribe 0.05 KAT/KB + network sat/vB; etch 0.001 KAT flat + network',
+          forgeFeeModel: 'inscribe 0.05 KAT/KB + network Katoshi/vB; forge a KatRune (etch) 0.001 KAT flat + network',
           readOnly: cfg.broadcastEnabled === false,
           txBroadcast: cfg.broadcastEnabled !== false,
           faucetClaim: cfg.faucetEnabled !== false,
@@ -2300,7 +2307,7 @@ export function createGateway(cfg, deps = {}) {
       }
       // Data endpoints refuse unless the indexer is synced: stale
       // or partial answers dressed as truth are worse than a 502.
-      const dataRoute = ['block', 'blocks', 'txs', 'search', 'address', 'inscription', 'inscriptions', 'runes', 'rune', 'content', 'preview', 'r', 'domains', 'domain'].includes(parts[0]);
+      const dataRoute = ['block', 'blocks', 'txs', 'search', 'address', 'inscription', 'inscriptions', 'runes', 'rune', 'katrunes', 'katrune', 'content', 'preview', 'r', 'domains', 'domain'].includes(parts[0]);
       if (dataRoute && indexer.state !== 'synced') {
         return fail(req, res, 502, 'INDEXER_NOT_SYNCED');
       }
@@ -2669,14 +2676,16 @@ export function createGateway(cfg, deps = {}) {
           ...domain,
         });
       }
-      if (parts[0] === 'runes' && parts.length === 1) {
+      // KATRUNES display alias (2026-12-29): /katrunes is the same
+      // handler as canonical /runes; JSON fields stay runes/runeCount.
+      if ((parts[0] === 'runes' || parts[0] === 'katrunes') && parts.length === 1) {
         const runes = indexer.listRunes();
         return send(req, res, 200, {
           ok: true, ...label(), indexerHeight: indexer.height,
           runeCount: runes.length, runes,
         });
       }
-      if (parts[0] === 'rune' && parts.length === 2) {
+      if ((parts[0] === 'rune' || parts[0] === 'katrune') && parts.length === 2) {
         const rune = indexer.getRune(parts[1]);
         if (!rune) return fail(req, res, 404, 'RUNE_NOT_FOUND');
         return send(req, res, 200, {
@@ -2684,7 +2693,7 @@ export function createGateway(cfg, deps = {}) {
         });
       }
       if (parts[0] === 'address' && parts.length === 3
-          && parts[2] === 'runes') {
+          && (parts[2] === 'runes' || parts[2] === 'katrunes')) {
         const address = parts[1];
         if (!ADDRESS_RE.test(address)) {
           return fail(req, res, 400, 'BAD_ADDRESS');

@@ -73,6 +73,22 @@ Get-FileHash .\KAT-TESTNET-APP-v41.zip -Algorithm SHA256
   **not** committed here; they ship inside the zip (v41 attached to the
   [v41-testnet Release](https://github.com/RTBNXH/KAT-Testnet-Portable-Drive/releases/tag/v41-testnet),
   whose hash is above; v46 zip hash above, GitHub Release asset pending). `package/SHA256SUMS.txt` covers the files inside the v46 zip (50/50 verified 2026-12-29).
+- **Assets tab (source, unreleased):** receive/watch cards for KAT
+  (full KAT + Katoshi; 1 KAT = 100,000,000 Katoshi), KATRUNES
+  (singular KatRune; display rename only — `/runes` stays canonical,
+  `/katrunes` is an alias, JSON/protocol unchanged), Katordinals,
+  KATLAS, characters, and domains (.kat indexed; .kom/.rom/.8ie
+  labelled pending), plus a protected-UTXO warning. The send asset
+  selector (KAT / KatRunes / Katordinals / KATLAS / character /
+  Rare KATs (rare Katoshi, unit Katoshi) /
+  domain) is **fail-closed**: Portable PSBT signing is unproven, so
+  review blocks with a plain label and nothing is signed/broadcast.
+  Rare Satoshis display as **Rare KATs** (unit **Katoshi**);
+  display only, existing API routes/field names and aliases kept.
+  Text/UI/scripts only — no binaries changed, v41 untouched.
+  `package/SHA256SUMS.txt` must be regenerated when the next zip is
+  built (it still describes the shipped v46 zip); do not hand-edit
+  hashes to match unreleased source.
 - `LOCKED.md` — what made v41 work and must never regress (txindex
   auto-repair, testnet3 cookie probe, beginner Move-chain prompt, 5-minute
   visible node wait, plain on-screen errors, fail-closed unplugged drive).
